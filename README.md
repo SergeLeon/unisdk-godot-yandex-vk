@@ -14,8 +14,8 @@
 > runtime, a mock bridge keeps the game playable in the editor, and the export dialog generates
 > ready-to-upload web presets.
 
-**SDK для Яндекс.Игр на Godot 4 · Yandex Games SDK for Godot · VK Games SDK · VK Bridge для Godot · ВК Игры SDK.**
-Установка из [Godot Asset Store](https://store.godotengine.org/asset/sergeleon/unisdk/) или копированием `addons/uni_sdk`.
+**Yandex Games SDK для Godot 4** — полноценный SDK Яндекс.Игр: реклама, покупки, лидерборды, облачные сохранения, отзывы, ярлык. Тот же код идёт на **VK Games** и **OK Games** — вторая сборка не нужна.
+Установка из [Godot Asset Store](https://store.godotengine.org/asset/sergeleon/unisdk/) или копированием `addons/uni_sdk`. Проверено на Godot 4.3+, включая 4.6.2 и 4.7.2.
 
 ## Highlights
 
@@ -64,6 +64,7 @@ func _ready() -> void:
 ## Требования
 
 - Godot **4.3+**, экспорт Web (HTML5). На десктопе и мобилках работает mock-мост.
+- Проверено на актуальных релизах движка: **4.6.2** и **4.7.2** (headless-прогон плагина и самотесты на каждую версию).
 - Реклама, покупки и облако в проде требуют опубликованной игры и ключей Яндекс.Игр / VK Игр.
 
 ## Документация
