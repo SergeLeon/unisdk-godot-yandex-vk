@@ -157,5 +157,7 @@ func _on_reset_player_backup() -> void:
 	else:
 		print("[UniSDK] No player backup file found.")
 
+const DOCS_URL := "https://github.com/SergeLeon/unisdk-godot-yandex-vk/blob/master/addons/uni_sdk/DOCUMENTATION.md"
+
 func _on_open_docs() -> void:
-	OS.shell_open("https://github.com/")
+	OS.shell_open(DOCS_URL)
