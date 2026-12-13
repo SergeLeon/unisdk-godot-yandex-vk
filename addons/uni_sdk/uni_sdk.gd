@@ -196,6 +196,13 @@ func gameplay_stop() -> void:
 func get_server_time() -> int:
 	return _adapter.get_server_time()
 
+## Смещение к серверному времени, мс. Выставь по ответу своего сервера:
+##   UniSDK.set_server_time_offset(server_ms - Time.get_unix_time_from_system() * 1000)
+## Без этого на VK/OK время = часы устройства, а их игрок может перевести.
+func set_server_time_offset(offset_ms: int) -> void:
+	if _adapter != null:
+		_adapter.set_server_time_offset(offset_ms)
+
 func is_available_method(method_name: String) -> bool:
 	return await _adapter.is_available_method(method_name)
 

@@ -52,8 +52,10 @@ func game_ready() -> void: pass
 func gameplay_start() -> void: pass
 func gameplay_stop() -> void: pass
 
+## У VK Bridge нет API серверного времени: это часы устройства плюс смещение,
+## которое игра выставила по ответу своего сервера (set_server_time_offset).
 func get_server_time() -> int:
-	return int(Time.get_unix_time_from_system() * 1000.0)
+	return int(Time.get_unix_time_from_system() * 1000.0) + server_time_offset_ms
 
 func is_available_method(method_name: String) -> bool:
 	if is_web():

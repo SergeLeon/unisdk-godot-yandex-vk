@@ -65,9 +65,9 @@ func get_server_time() -> int:
 	if is_web():
 		var bridge: JavaScriptObject = JavaScriptBridge.get_interface(get_bridge_name())
 		if bridge:
-			return int(bridge.serverTime())
-		return int(Time.get_unix_time_from_system() * 1000.0)
-	return _core.mock_bridge.server_time()
+			return int(bridge.serverTime()) + server_time_offset_ms
+		return int(Time.get_unix_time_from_system() * 1000.0) + server_time_offset_ms
+	return _core.mock_bridge.server_time() + server_time_offset_ms
 
 func is_available_method(method_name: String) -> bool:
 	if is_web():

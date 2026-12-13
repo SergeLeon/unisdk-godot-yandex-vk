@@ -11,6 +11,16 @@ signal account_selection_closed
 
 var _core: Node = null
 
+## Смещение к серверному времени в миллисекундах.
+## У VK/OK нет API времени — площадка отдаёт часы устройства, которые игрок
+## может перевести назад, чтобы обнулить таймеры и скидки. Игра выставляет
+## смещение по ответу своего сервера (один раз за сессию) и получает время,
+## которое нельзя накрутить.
+var server_time_offset_ms: int = 0
+
+func set_server_time_offset(offset_ms: int) -> void:
+	server_time_offset_ms = offset_ms
+
 func _init(core: Node) -> void:
 	_core = core
 
@@ -24,7 +34,7 @@ func gameplay_start() -> void: pass
 func gameplay_stop() -> void: pass
 
 func get_server_time() -> int:
-	return int(Time.get_unix_time_from_system() * 1000.0)
+	return int(Time.get_unix_time_from_system() * 1000.0) + server_time_offset_ms
 
 func is_available_method(method_name: String) -> bool:
 	return false
