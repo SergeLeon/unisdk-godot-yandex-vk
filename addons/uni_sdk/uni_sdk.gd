@@ -21,6 +21,15 @@ var is_initialized: bool = false
 
 const DEBUG_TAG := "core"
 
+## Методы, которые могут ответить callback'ом больше одного раза за вызов
+## (реклама: 'rewarded' и 'close'). Только их «лишние» ответы попадают в
+## очередь событий рекламы.
+const AD_EVENT_METHODS: PackedStringArray = [
+	"showRewardedVideo",
+	"showFullscreenAdv",
+	"showNativeAds",
+]
+
 # --- Подмодули ---
 var ads: UniAds
 var player: UniPlayer
@@ -320,6 +329,7 @@ func call_js_async(method_name: String, args: Array = [], timeout_sec: float = 6
 		return { "success": false, "error": "%s not found" % bridge_name }
 
 	UniLogger.debug(DEBUG_TAG, "call_js_async [%s].%s" % [bridge_name, method_name])
+	var is_ad_method: bool = method_name in AD_EVENT_METHODS
 	var result_holder: Dictionary = { "completed": false, "data": {}, "call_count": 0 }
 	var cb_ref: Array[JavaScriptObject] = []
 
@@ -334,7 +344,13 @@ func call_js_async(method_name: String, args: Array = [], timeout_sec: float = 6
 			parsed = { "success": true, "raw": raw }
 
 		if result_holder.completed:
-			_ad_event_queue.append(parsed)
+			# Второй ответ бывает только у рекламы ('rewarded' + 'close').
+			# Раньше сюда попадал второй callback ЛЮБОГО метода, и чужие
+			# события могли быть приняты за рекламные.
+			if is_ad_method:
+				_ad_event_queue.append(parsed)
+			else:
+				UniLogger.debug(DEBUG_TAG, "лишний callback %s проигнорирован" % method_name)
 		else:
 			result_holder.data = parsed
 			result_holder.completed = true
@@ -355,7 +371,7 @@ func call_js_async(method_name: String, args: Array = [], timeout_sec: float = 6
 				_active_js_callbacks.erase(cb)
 				return { "success": false, "error": "Timeout: %s" % method_name }
 
-	if method_name not in ["showRewardedVideo", "showFullscreenAdv", "showNativeAds"]:
+	if not is_ad_method:
 		_active_js_callbacks.erase(cb)
 	return result_holder.data
 
