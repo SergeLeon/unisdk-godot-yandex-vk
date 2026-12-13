@@ -409,12 +409,16 @@ func init_payments(options: Dictionary = {}) -> bool:
 func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
 	if not is_web():
 		return _core.mock_bridge.purchase({ "id": product_id, "developerPayload": developer_payload })
-	if _cached_device.get("isDesktop", true):
-		UniLogger.warn(TAG, "purchase not supported on desktop web")
-		return {}
+	# Десктоп веб не отсекаем: VKWebAppShowOrderBox поддерживается и в веб-версии
+	# обеих площадок. Если площадка откажет — вернём её причину отказа.
 	var res: Dictionary = await call_js_async("openPayForm", [product_id, developer_payload], 130.0)
-	return res.get("data", {}) if res.get("success", false) else {}
+	if res.get("success", false):
+		return res.get("data", {})
+	return { "error": str(res.get("error", "Purchase failed")) }
 
+## Покупки нельзя перечитать с площадки: у VK Bridge нет списка покупок,
+## подтверждение приходит только на сервер игры (get_item + уведомление).
+## Поэтому восстановление после сбоя — серверное, см. DOCUMENTATION.md.
 func get_purchases() -> Array: return []
 func get_catalog() -> Array: return []
 func consume_purchase(_purchase_token: String) -> bool: return true

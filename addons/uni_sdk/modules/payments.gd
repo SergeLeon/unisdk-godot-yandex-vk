@@ -22,16 +22,9 @@ func _init(core: Node) -> void:
 
 ## Покупки доступны?
 ## Yandex: всегда.
-## VK / OK: только в мобильном приложении.
-## Mock: всегда.
+## VK / OK: да — VKWebAppShowOrderBox работает на Android, iOS, Mobile Web и
+## Web у обеих площадок. Десктопная веб-версия не отсекается.
 func is_purchase_supported() -> bool:
-	if not _core.is_initialized:
-		return true
-	var platform: String = _core.get_platform()
-	if platform == "mock":
-		return true
-	if platform == "vk":
-		return not _core.device.is_desktop()
 	return true
 
 

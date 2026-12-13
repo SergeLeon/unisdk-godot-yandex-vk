@@ -75,7 +75,6 @@
         }
 
         var IS_STAGE_ENV = (function () { try { return window.location.hostname.indexOf('stage-') === 0; } catch (e) { return false; } })();
-        var IS_DESKTOP = (function () { try { return window.innerWidth >= 1024 && !('ontouchstart' in window); } catch (e) { return false; } })();
 
         // Ответы VK, означающие "этот формат здесь не поддерживается".
         // В отличие от "рекламы сейчас нет", это повод выключить формат до конца сессии.
@@ -211,8 +210,8 @@
                 // Варианты с суффиксом _ok приходят из Одноклассников.
                 var isMobile = platform === 'mobile_web' || platform === 'mobile_android' ||
                     platform === 'mobile_iphone' || platform === 'mobile_web_ok' ||
-                    platform === 'mobile_android_ok';
-                var isTablet = platform === 'mobile_ipad' || platform === 'mobile_iphone_ok';
+                    platform === 'mobile_android_ok' || platform === 'mobile_iphone_ok';
+                var isTablet = platform === 'mobile_ipad';
                 return {
                     type: isMobile ? 'mobile' : (isTablet ? 'tablet' : 'desktop'),
                     isMobile: isMobile,
@@ -824,18 +823,19 @@
             //  Payments
             // ------------------------------------------------------------------
 
+            // VKWebAppShowOrderBox по документации VK работает и в десктопной
+            // веб-версии (ВКонтакте: Android, Mobile Web, Web; Одноклассники:
+            // Android, iOS, Mobile Web, Web). Заранее по браузеру платежи не
+            // отсекаем — решает площадка, иначе вся десктопная аудитория OK
+            // остаётся без покупок.
             openPayForm: function (productId, developerPayload, callback) {
-                if (IS_DESKTOP) {
-                    callback(JSON.stringify({ success: false, error: 'Payments not supported on desktop web' }));
-                    return;
-                }
                 this._safeSend('VKWebAppShowOrderBox', { type: 'item', item: productId }, 120000, undefined, true)
                     .then(function (res) {
                         if (res === undefined || res === null) {
                             callback(JSON.stringify({ success: false, error: 'Payment timeout or cancelled' }));
                             return;
                         }
-                        if (res.error_type || res.error_data) {
+                        if (res.success === false || res.error_type || res.error_data) {
                             var reason = (res.error_data && res.error_data.error_reason) || res.error_type || 'Payment failed';
                             callback(JSON.stringify({ success: false, error: reason }));
                             return;

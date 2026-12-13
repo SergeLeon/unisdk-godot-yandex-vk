@@ -151,15 +151,9 @@ func is_interstitial_supported() -> bool:
 	return _is_ad_platform_supported()
 
 
-## Баннерная реклама доступна? Работает на всех платформах, кроме OK.
+## Баннерная реклама доступна? Реклама есть и в OK
+## (VKWebAppShowBannerAd: Android, iOS, Mobile Web, Web).
 func is_banner_supported() -> bool:
-	if not _core.is_initialized:
-		return true
-	var platform: String = _core.get_platform()
-	if platform == "vk":
-		# На OK (подплатформа VK) баннеры не поддерживаются.
-		var sub: String = _core.get_sub_platform()
-		return sub != "ok"
 	return true
 
 
@@ -172,10 +166,9 @@ func _is_ad_platform_supported() -> bool:
 	if platform == "mock":
 		return true
 	if platform == "vk":
-		# Десктоп больше НЕ отсекается заранее: пробуем и слушаем ответ VK.
-		# Единственное исключение — OK, где нативной рекламы нет вовсе.
-		if _core.get_sub_platform() == "ok":
-			return false
+		# Десктоп и OK больше НЕ отсекаются заранее: пробуем и слушаем ответ
+		# площадки (VK рекламу в играх OK поддерживает — rewarded, interstitial,
+		# баннеры). Формат гасится только после явных отказов, см. ниже.
 		if _is_format_disabled("interstitial") and _is_format_disabled("rewarded"):
 			return false
 		return true
