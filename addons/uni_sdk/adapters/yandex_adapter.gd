@@ -441,7 +441,9 @@ func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
 		res = await call_js_async("purchase", [JSON.stringify(options)], 300.0)
 	else:
 		res = _core.mock_bridge.purchase(options)
-	return res.get("data", {}) if res.get("success", false) else {}
+	if res.get("success", false):
+		return res.get("data", {})
+	return { "error": str(res.get("error", "Purchase failed")) }
 
 func get_purchases() -> Array:
 	if is_web():

@@ -10,6 +10,10 @@ signal unconsumed_purchases_found(purchases: Array)
 
 var _core: Node
 var auto_check_unconsumed: bool = true
+## Защита от параллельных окон покупки: два быстрых нажатия «Купить» открывали
+## две кассы, и по какой из ответов придёт — неизвестно (а серверный callback
+## может прийти за оба заказа).
+var _purchase_in_flight: bool = false
 
 func _init(core: Node) -> void:
 	_core = core
@@ -51,7 +55,9 @@ func can_get_catalog() -> bool:
 
 func init(options: Dictionary = {}) -> bool:
 	var ok: bool = await _core.get_adapter().init_payments(options)
-	if ok and auto_check_unconsumed:
+	# На VK/OK списка покупок нет — проверять нечего, лишний запрос только
+	# тормозит старт игры.
+	if ok and auto_check_unconsumed and is_purchases_list_supported():
 		_check_unconsumed.call_deferred()
 	return ok
 
@@ -68,13 +74,30 @@ func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
 		var err := "Purchase not supported on this platform"
 		purchase_failed.emit(err)
 		return { "error": err }
+	if _purchase_in_flight:
+		var busy := "Purchase already in progress"
+		purchase_failed.emit(busy)
+		return { "error": busy }
 
+	_purchase_in_flight = true
 	var purchase_data: Dictionary = await _core.get_adapter().purchase(product_id, developer_payload)
-	if not purchase_data.is_empty():
-		purchase_success.emit(purchase_data)
-	else:
+	_purchase_in_flight = false
+	# Адаптер отдаёт { "error": причина } при отказе площадки. Причину нельзя
+	# терять: именно по ней видно, почему площадка не продаёт (не настроен
+	# get_item, отклонён callback, не пройдена модерация).
+	if purchase_data.has("error"):
+		purchase_failed.emit(str(purchase_data["error"]))
+		return purchase_data
+	if purchase_data.is_empty():
 		purchase_failed.emit("Purchase failed")
+		return purchase_data
+	purchase_success.emit(purchase_data)
 	return purchase_data
+
+
+## Идёт ли окно покупки прямо сейчас (кнопку «Купить» лучше погасить).
+func is_purchase_in_flight() -> bool:
+	return _purchase_in_flight
 
 
 # ------------------------------------------------------------------
@@ -93,6 +116,17 @@ func get_catalog() -> Array:
 # ------------------------------------------------------------------
 #  Purchases list
 # ------------------------------------------------------------------
+
+## Можно ли перечитать покупки с площадки?
+## Yandex: да. VK / OK: нет — у VK Bridge нет списка покупок, подтверждение
+## приходит ТОЛЬКО на сервер игры (get_item + уведомление о статусе заказа).
+## Не полагайся на get_purchases() для VK/OK: выдавай товар по серверу.
+func is_purchases_list_supported() -> bool:
+	return _core.get_platform() != "vk"
+
+func can_get_purchases() -> bool:
+	return is_purchases_list_supported()
+
 
 func get_purchases() -> Array:
 	var purchases: Array = await _core.get_adapter().get_purchases()

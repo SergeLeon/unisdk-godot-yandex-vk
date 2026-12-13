@@ -404,6 +404,10 @@ func get_leaderboard_entries(name: String, _options: Dictionary = {}) -> Diction
 func init_payments(options: Dictionary = {}) -> bool:
 	if not is_web() and _core.mock_bridge:
 		_core.mock_bridge.is_signed = bool(options.get("signed", _core.mock_bridge.is_signed))
+	if is_web() and bool(options.get("signed", false)):
+		# VK Bridge не отдаёт подпись покупки: в ответе order box её нет.
+		# Проверка должна идти на сервере через платёжные уведомления.
+		UniLogger.warn(TAG, "signed purchases не поддерживаются VK Bridge — проверяй покупку на сервере")
 	return true
 
 func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
