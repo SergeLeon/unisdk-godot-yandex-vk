@@ -564,10 +564,14 @@ static func _unsafe_output_dir(abs_dir: String, project_dir: String) -> String:
 	var project: String = project_dir.replace("\\", "/").simplify_path().trim_suffix("/")
 	if target.is_empty():
 		return "Output dir is empty"
-	if project == target or project.begins_with(target + "/"):
+	# Windows и macOS сравнивают пути без учёта регистра: иначе Z:/GAME при
+	# проекте Z:/Game проходит проверку и экспорт стирает исходники.
+	var t := target.to_lower()
+	var p := project.to_lower()
+	if p == t or p.begins_with(t + "/"):
 		# target — сам проект или его родитель: удаление уничтожит исходники.
 		return "Refusing to export into %s: it contains the project" % target
-	if target == project + "/.." or not target.contains("/"):
+	if t == p + "/.." or not t.contains("/"):
 		return "Refusing to export into %s: looks like a root directory" % target
 	return ""
 
