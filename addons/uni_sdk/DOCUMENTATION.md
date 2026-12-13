@@ -187,7 +187,7 @@ addons/uni_sdk/
 | `uni_sdk/ads/interstitial_cooldown` | `float` | `60.0` | Кулдаун между межстраничными (сек) |
 | `uni_sdk/ads/interstitial_timeout` | `float` | `30.0` | Жёсткий лимит ожидания показа interstitial (сек) |
 | `uni_sdk/ads/rewarded_timeout` | `float` | `55.0` | Жёсткий лимит ожидания показа rewarded (сек) |
-| `uni_sdk/ads/check_timeout` | `float` | `2.5` | Лимит быстрой проверки «есть ли реклама» (сек) |
+| `uni_sdk/ads/check_timeout` | `float` | `10.0` | Лимит быстрой проверки «есть ли реклама» (сек); по таймауту показ не отменяется |
 | `uni_sdk/ads/telemetry_events` | `int` | `100` | Сколько событий рекламы держать в памяти для отчёта |
 | `uni_sdk/ads/telemetry_path` | `string` | `user://ad_telemetry.json` | Куда `dump_telemetry()` сохраняет отчёт |
 | `uni_sdk/player/get_data_min_interval_sec` | `float` | `15.0` | Троттлинг чтения player data |
@@ -255,11 +255,12 @@ addons/uni_sdk/
 1. Сохраняет все сцены.
 2. Создаёт пресеты с правильными `html/custom_html_shell` и `export_path`.
 3. Для каждой платформы:
-   - Чистит папку сборки.
+   - Чистит папку сборки (отказывается, если путь совпадает с проектом или содержит его).
    - Сохраняет существующий hosting config (с токенами).
    - Запускает Godot CLI (`--export-release`).
    - **Патчит `index.js`**: заменяет проверки версий браузеров (`currentSafariVersion<150200` и т.д.) на `if(false)`.
    - **Патчит `index.html`**: заменяет `<script src=index.js>` на `<script src=index.js?v=<timestamp>>`.
+   - **Версионирует payload**: переименовывает `index.wasm`, `index.pck` и audio-worklet в `index_<timestamp>.*` и правит `GODOT_CONFIG.executable` + ключи `fileSizes`.
    - Восстанавливает hosting config.
    - Создаёт ZIP (кроме hosting config).
 
@@ -270,14 +271,14 @@ res://build/
 ├── yandex/
 │   ├── index.html           # со cache-busting
 │   ├── index.js             # с патчем Safari
-│   ├── index.wasm
-│   ├── index.pck
+│   ├── index_<ts>.wasm      # версия в имени — чтобы не отдавался кэш
+│   ├── index_<ts>.pck
 │   └── yandex_build.zip
 └── vk/
     ├── index.html
     ├── index.js
-    ├── index.wasm
-    ├── index.pck
+    ├── index_<ts>.wasm
+    ├── index_<ts>.pck
     ├── vk-hosting-config.json   # НЕ в ZIP — содержит токен
     └── vk_build.zip
 ```
@@ -438,6 +439,8 @@ TranslationServer.set_locale(lang)
 | `UniSDK.ads` | `is_banner_supported()` / `can_show_banner()` | Платформа поддерживает баннеры |
 | `UniSDK.payments` | `is_purchase_supported()` / `can_purchase()` | Платформа поддерживает покупки |
 | `UniSDK.payments` | `is_catalog_supported()` / `can_get_catalog()` | Платформа поддерживает каталог |
+| `UniSDK.payments` | `is_purchases_list_supported()` / `can_get_purchases()` | Можно перечитать покупки (VK/OK — нет) |
+| `UniSDK.payments` | `is_purchase_in_flight()` | Окно покупки уже открыто (гаси кнопку) |
 | `UniSDK.leaderboards` | `is_set_score_supported()` / `can_set_score()` | Платформа + авторизация |
 | `UniSDK.leaderboards` | `is_get_entries_supported()` / `can_get_entries()` | Платформа + авторизация |
 | `UniSDK.leaderboards` | `is_full_leaderboard_available()` | Доступен ли полный топ |
@@ -526,7 +529,9 @@ if UniSDK.ads.can_show_banner():
     var status = await UniSDK.ads.get_banner_status()
 ```
 
-> ⏱ Показ ограничен по времени: 55 с для rewarded, 30 с для interstitial, 2.5 с на проверку `is_ad_available()` — управление всегда возвращается игре. Лимиты выставлены с запасом к таймаутам JS-моста (45 / 20 с): внешний слой обязан ждать дольше внутреннего, иначе игра сдаётся раньше, чем VK закроет ролик, и награда теряется. При `res.rewarded == false` показ не состоялся (нет фила, таймаут или отказ платформы) — сообщите об этом игроку. Поле `reason` есть у rewarded; у interstitial в ветке «формат не поддерживается» возвращается только `{ success, was_shown, error }`.
+> ⏱ Кулдаун межстраничных хранится в хранилище платформы (ключ `unisdk_ads_last_interstitial`): он переживает перезагрузку вкладки, поэтому «обнулить» его повторным запуском игры нельзя. Одна запись в хранилище на показ (лимит 1000 вызовов/час от этого не страдает: interstitial не чаще кулдауна).
+
+> ⏱ Показ ограничен по времени: 55 с для rewarded, 30 с для interstitial, 10 с на проверку `is_ad_available()` — управление всегда возвращается игре. Лимиты с запасом к таймаутам JS-моста (45 / 20 с): внешний слой обязан ждать дольше внутреннего, иначе игра сдаётся раньше, чем VK закроет ролик, и награда теряется. Проверка перед показом отменяет interstitial только при **явном** отказе площадки («рекламы нет»); молчание в пределах 10 с — не повод отменять показ. При `res.rewarded == false` показ не состоялся (нет фила, таймаут или отказ платформы) — сообщите об этом игроку. Поле `reason` есть у rewarded; у interstitial в ветке «формат не поддерживается» возвращается только `{ success, was_shown, error }`.
 
 ### Профиль игрока
 
@@ -595,10 +600,17 @@ if UniSDK.payments.can_purchase():
     await UniSDK.payments.init_payments(true)
     var catalog = await UniSDK.payments.get_catalog() if UniSDK.payments.can_get_catalog() else []
     var purchase = await UniSDK.payments.purchase("coins_100")
-    if not purchase.is_empty():
-        give_item()
-        await UniSDK.payments.consume_purchase(purchase.purchaseToken)
+    if purchase.has("error"):
+        print("покупка не прошла: ", purchase.error)   # причина от площадки
+    else:
+        await sync_grants_from_server()   # выдачу делает сервер
 ```
+
+> ⚠️ **Товар на VK и в OK выдаёт только сервер.** `VKWebAppShowOrderBox` подтверждает платёж на клиенте, но `purchaseToken` и `signature` клиентские и фиктивные, `get_purchases()` для VK/OK всегда пуст (`can_get_purchases() == false`), а `consume_purchase()` — no-op. Единственный надёжный канал — платёжные уведомления площадки: `get_item` (описание товара) и подтверждение заказа; **для VK и OK это два РАЗНЫХ URL**, задаются в настройках платежей приложения. Если ответ `purchase()` не дошёл до игры, восстановление возможно только запросом к своему серверу.
+>
+> `init_payments({ "signed": true })` на VK/OK подписи не даёт — SDK пишет предупреждение в лог. Проверка подписи возможна только на сервере.
+>
+> ⚠️ Окно покупки одно на игру: `purchase()` во время уже открытого окна сразу вернёт `{ "error": "Purchase already in progress" }`. Состояние доступно через `payments.is_purchase_in_flight()` — гаси кнопку, пока окно открыто.
 
 ### Хранилище
 
@@ -632,6 +644,10 @@ var lang: String = UniSDK.environment.get_lang()
 var browser_lang: String = UniSDK.environment.get_browser_lang()
 var tld: String = UniSDK.environment.get_tld()
 var app_id: String = UniSDK.environment.get_app_id()
+
+# Время. На VK/OK иначе это часы устройства, которые игрок может перевести.
+var now_ms: int = UniSDK.get_server_time()
+UniSDK.set_server_time_offset(server_ms_from_my_backend - int(Time.get_unix_time_from_system() * 1000.0))
 ```
 
 ---
@@ -645,10 +661,10 @@ var app_id: String = UniSDK.environment.get_app_id()
 | **Авторизация** | Опциональная | Всегда | Всегда | Всегда |
 | **Диалог входа** | ✅ | ❌ | ❌ | ❌ |
 | **Сохранения** | ✅ | ✅ | ✅ | ✅ |
-| **Interstitial** | ✅ | ✅ | ⚠️ по ответу VK | ❌ |
-| **Rewarded** | ✅ | ✅ | ⚠️ по ответу VK | ❌ |
-| **Banner** | ✅ | ✅ (портрет — снизу, ландшафт — справа) | ✅ (портрет — снизу, ландшафт — справа) | ❌ |
-| **Покупки** | ✅ | ✅ | ❌ | ✅ (в мобильном приложении) |
+| **Interstitial** | ✅ | ✅ | ⚠️ по ответу VK | ⚠️ по ответу OK |
+| **Rewarded** | ✅ | ✅ | ⚠️ по ответу VK | ⚠️ по ответу OK |
+| **Banner** | ✅ | ✅ (портрет — снизу, ландшафт — справа) | ✅ (портрет — снизу, ландшафт — справа) | ✅ |
+| **Покупки** | ✅ | ✅ | ✅ | ✅ |
 | **Каталог** | ✅ | ❌ | ❌ | ❌ |
 | **Лидерборды** | ✅ | Только запись | Только запись | Только запись |
 | **Отзывы** | ✅ | ❌ | ❌ | ❌ |
@@ -660,9 +676,9 @@ var app_id: String = UniSDK.environment.get_app_id()
 
 1. **Отзывы**: используйте `UniSDK.feedback.is_review_supported()` — скроет кнопку на VK/OK автоматически.
 2. **Лидерборды**: проверяйте `is_full_leaderboard_available()` — на VK показывайте только запись игрока.
-3. **Покупки**: `can_purchase()` вернёт `false` на десктопе VK и OK; на мобильном OK покупки идут через тот же VK Bridge и считаются доступными.
-4. **Rewarded**: `can_show_rewarded()` вернёт `false` в OK, а на VK — только когда погашены **оба** формата (по 3 явных отказа на каждый, включая interstitial). На десктопе VK кнопку **не скрывай заранее** — попробуй показать и, если `res.rewarded == false`, сообщи игроку о неудаче (и при необходимости убери/заблокируй кнопку).
-5. **Баннеры**: `can_show_banner()` вернёт `false` в OK. Позиция автоматическая.
+3. **Покупки**: `can_purchase()` возвращает `true` и на VK, и в OK — `VKWebAppShowOrderBox` по документации работает на Android, iOS, Mobile Web и в веб-версии обеих площадок. Кнопку не скрывай заранее: если площадка откажет, `purchase()` вернёт ошибку.
+4. **Rewarded**: `can_show_rewarded()` вернёт `false` только когда погашены **оба** формата (по 3 явных отказа на каждый, включая interstitial). Это одинаково для VK и OK. Кнопку **не скрывай заранее** — попробуй показать и, если `res.rewarded == false`, сообщи игроку о неудаче (и при необходимости убери/заблокируй кнопку).
+5. **Баннеры**: `can_show_banner()` возвращает `true` на VK и в OK (в том числе в веб-версии). Позиция автоматическая.
 
 ---
 
@@ -752,10 +768,10 @@ func delete_save():
 | `VKWebAppStorageSet` вызовов | 1000 / час на пользователя |
 | Всего ключей в storage | 1000 |
 | Длина значения ключа | 4096 символов |
-| `VKWebAppShowNativeAds` | Только Android / iOS |
-| `VKWebAppShowOrderBox` | Только Android / iOS |
+| `VKWebAppShowNativeAds` | Все платформы; в вебе площадка может отказать |
+| `VKWebAppShowOrderBox` | Android, iOS, Mobile Web, Web (VK и OK) |
 | `VKWebAppAddToHomeScreenInfo` | Только Android |
-| `VKWebAppShowBannerAd` | Все платформы (кроме OK) |
+| `VKWebAppShowBannerAd` | Все платформы (VK и OK, включая веб) |
 
 ### Что SDK делает автоматически
 
@@ -880,12 +896,17 @@ Uncaught (in promise) Error: This emscripten-generated code requires Safari v15.
 
 При обновлении сборки браузер продолжает использовать старый `index.js`, поэтому патч не применяется. **Решение:** `UniSDKExportPlugin._add_cache_busting()` добавляет `?v=<timestamp>` к подключению `index.js` в `index.html`. Прежний `?v=...` при повторном экспорте заменяется, параметры не плодятся.
 
+### Проблема 3: WebView кэширует старые `index.wasm` / `index.pck`
+
+Это сам бинарь игры, а не лоадер: `?v=` к нему не приписать, потому что Godot склеивает адреса из `GODOT_CONFIG.executable` (`${exe}.wasm`, `${exe}.pck`, `${exe}.audio.worklet.js`), и query попал бы внутрь имени. **Решение:** `UniSDKExportPlugin._add_payload_cache_busting()` переименовывает файлы в `index_<timestamp>.wasm/.pck/.audio.worklet.js` и правит `GODOT_CONFIG.executable` вместе с ключами `fileSizes`. Если формат `GODOT_CONFIG` в текущей версии Godot другой, шаг тихо пропускается и сборка остаётся нетронутой.
+
 ### Проверка после экспорта
 
 В консоли должно быть:
 ```
 [UniSDK] Patched Emscripten browser checks in <путь к сборке>/index.js
 [UniSDK] Added cache-busting to index.js in index.html
+[UniSDK] Versioned payload: index_<timestamp> (wasm,pck,audio.worklet.js,...)
 ```
 
 В `build/vk/index.html`:
@@ -951,11 +972,11 @@ YandexGames.        →  UniSDK.
 1. **VK не имеет каталога товаров** — `payments.get_catalog()` пуст.
 2. **VK не имеет API отзывов** — `feedback.can_review()` возвращает `{ "value": false, "reason": "NOT_SUPPORTED" }`.
 3. **VK лидерборды** — только запись игрока, полный топ недоступен.
-4. **VK покупки только в мобильном приложении** — на десктопе `VKWebAppShowOrderBox` вернёт ошибку.
-5. **VK реклама (interstitial/rewarded) в веб-версии чаще всего не отдаётся** — но SDK не отсекает её заранее по платформе: показ пробуется, а формат гасится только после 3 явных отказов VK («not supported»).
-6. **VK баннеры работают и на десктопе** — это единственный рекламный формат, доступный в веб-версии.
-7. **OK не поддерживает баннеры** — `can_show_banner()` вернёт `false`.
-8. **OK не поддерживает interstitial/rewarded** даже на мобильных.
+4. **VK покупки** — `VKWebAppShowOrderBox` работает на Android, iOS, Mobile Web и в веб-версии; на десктопе возможен отказ площадки, тогда `purchase()` вернёт ошибку.
+5. **VK реклама (interstitial/rewarded)** — в веб-версии площадка часто отдаёт ошибку, но SDK не отсекает её заранее по платформе: показ пробуется, а формат гасится только после 3 явных отказов («not supported»).
+6. **Баннеры работают и на десктопе** — это самый надёжный рекламный формат в веб-версии.
+7. **OK поддерживает баннеры** — `can_show_banner()` возвращает `true`; формат гасится только по явному отказу площадки.
+8. **OK поддерживает interstitial/rewarded** — VK разрешает монетизировать игры и в Одноклассниках; SDK пробует показ и гасит формат после явных отказов.
 9. **VK dev-режим не сохраняет** — используй prod URL.
 10. **VK Bridge может тормозить** на `desktop_web` — обёрнут в `_safeSend` с fallback.
 11. **VK Storage не умеет удалять ключи** — удаление = перезапись значениями по умолчанию.
@@ -966,6 +987,14 @@ YandexGames.        →  UniSDK.
 16. **JS-мосты инлайнятся** в HTML — отдельные .js-файлы не работают в Web-экспорте.
 17. **`platform_detected` эмитится deferred** — не используй его в `_init()`.
 18. **`get_data(null)` не работает в VK Storage** — всегда передавай явный список ключей.
+19. **VK/OK покупки нельзя перечитать с площадки** — `can_get_purchases() == false`, `get_purchases()` пуст, `consume_purchase()` — no-op. Выдача товара только по серверному уведомлению; иначе платёж, чей ответ потерялся, не восстановить.
+20. **VK/OK не отдают подпись покупки** — `signature` в ответе `purchase()` пустой, `init_payments({ "signed": true })` на веб-платформах пишет предупреждение. Проверка — на сервере.
+21. **VK/OK не отдают серверное время** — `get_server_time()` = часы устройства + `set_server_time_offset()`. Без смещения таймеры и скидки обходятся переводом часов.
+22. **`show_banner()` может вернуть `success: false`** — это не ошибка вызова, а факт «баннер не показался» (нет фила, модерация, отказ площадки). Причина в `reason`.
+23. **Аватарки в вебе зависят от CORS** — `get_avatar_texture()` в Web-сборке качает фото через XHR; если CDN не отдаёт `Access-Control-Allow-Origin`, всегда будет процедурный аватар (в лог пишется предупреждение с URL). Проверяй в DevTools, а портрет при необходимости проксируй через свой сервер.
+24. **Локальный бэкап привязан к аккаунту** — секция `platform|app_id|uniqueId` в `user://unisdk_player_backup.json`; старые секции по имени платформы читаются как фолбэк, но не удаляются.
+25. **Экспорт переименовывает payload** — `index_<ts>.wasm/.pck/.audio.worklet.js` в каждом билде, старые файлы на CDN остаются мусором; зато обновление сборки больше не упирается в кэш WebView.
+26. **Настройки Web-пресетов SDK не перезаписывает** — ручные правки (`custom_template`, `include_filter`, `head_include`) сохраняются; чтобы вернуть новый дефолт ключа, удали ключ или пресет.
 
 ---
 
@@ -988,11 +1017,23 @@ YandexGames.        →  UniSDK.
 4. Сбой чтения облака принят за пустое сохранение: сверяйтесь с `get_data_ex()` и не пишите в облако, пока `ok == false`.
 5. Игра не сохраняется при сворачивании: обработайте `UniSDK.game_paused` и вызовите `set_data_now()`.
 
+### Покупка не проходит (в OK — вообще ни одной)
+
+**Симптом:** `purchase()` возвращает `{ "error": ... }`, деньги не списываются.
+
+**Причины (по тексту `error`):**
+1. `This action cannot be performed in the background` — игра свёрнута: верни её на передний план перед показом окна покупки.
+2. `Payment timeout or cancelled` — игрок закрыл окно или площадка не ответила за 120 с.
+3. Любая причина вида `error_reason` от площадки — сервер не ответил на `get_item` или не подтвердил заказ. Проверь, что в настройках платежей приложения задан **отдельный URL для OK** (он отличается от VK-URL) и что сервер отвечает на оба запроса.
+4. Модерация: пока игра не прошла её, платежи и реклама работают в тестовом режиме.
+
+**Что делать:** показывай текст ошибки игроку и в лог — раньше SDK выдавал общее «Purchase failed», и настоящая причина терялась.
+
 ### Баннер не показывается
 
 **Причины:**
-1. Монетизация не подключена в VK Dev Console.
-2. Платформа OK — там баннеры не поддерживаются.
+1. Монетизация не подключена в VK Dev Console (для OK — в кабинете игры в Одноклассниках).
+2. Площадка отдала «not supported» 3 раза подряд — формат погашен на сессию, проверь `UniSDK.ads.get_format_state()`.
 3. `VKWebAppShowBannerAd` вызван до `VKWebAppInit` (проверь порядок скриптов в `index.html`).
 4. VK Bridge версии младше 2.15.1 — параметры `orientation`, `height_type`, `layout_type`, `banner_align` там не поддерживаются.
 
@@ -1037,8 +1078,10 @@ if UniSDK.ads.can_show_rewarded():
 if UniSDK.ads.can_show_interstitial():
     await UniSDK.show_interstitial()
 
-# Баннер (не требует capability check — просто вызови)
-await UniSDK.ads.show_banner()
+# Баннер (capability check не нужен — просто вызови и посмотри факт показа)
+var b = await UniSDK.ads.show_banner()
+if not b.get("success", false):
+    print("баннер не показан: ", b.get("reason", ""))
 
 # Сохранение (ОБЯЗАТЕЛЬНО с явным списком ключей для VK)
 await UniSDK.player.set_data({"coins": 100}, true)
@@ -1048,11 +1091,15 @@ var d = await UniSDK.player.get_data(["coins"])
 if UniSDK.leaderboards.can_set_score():
     await UniSDK.leaderboards.set_score("highscores", 5000)
 
-# Покупка (только на mobile VK и Яндекс)
+# Покупка (VK, OK и Яндекс)
 if UniSDK.payments.can_purchase():
     var p = await UniSDK.payments.purchase("coins_pack")
-    if not p.is_empty():
-        await UniSDK.payments.consume_purchase(p.purchaseToken)
+    # Товар выдаёт СЕРВЕР по платёжному уведомлению, а не клиент:
+    # если ответ потерялся, деньги списаны, а выдача не состоялась.
+    if p.has("error"):
+        print("покупка не прошла: ", p.error)   # причина отказа от площадки
+    else:
+        await sync_grants_from_server()
 
 # Отзыв (только на Яндексе)
 if UniSDK.feedback.is_review_supported():
@@ -1075,7 +1122,7 @@ if UniSDK.feedback.is_review_supported():
 10. **Никогда** не проверяй `is_authorized()` при выборе хранилища.
 11. **Никогда** не полагайся на порядок событий рекламы.
 12. **Никогда** не крути `Camera2D` для ландшафта — крути корневой `Node2D` мира.
-13. **Не скрывай** кнопку rewarded заранее на десктопе VK: `can_show_rewarded()` вернёт `false` в OK, а на VK — только когда погашены оба формата (по 3 явных отказа).
+13. **Не скрывай** кнопку rewarded заранее ни на десктопе, ни в OK: `can_show_rewarded()` вернёт `false` только когда погашены оба формата (по 3 явных отказа).
 
 ---
 
@@ -1085,6 +1132,29 @@ if UniSDK.feedback.is_review_supported():
 Даты проставлены только у версий с тегами (1.3.x): теги 1.0.0 и 1.2.0 в репозитории не сохранились.
 
 ### [Unreleased]
+
+#### Fixed
+- OK: реклама и покупки больше не отсекаются заранее — раньше `ads.is_banner_supported()`, `ads.is_interstitial_supported()` и `ads.is_rewarded_supported()` возвращали `false` для всей подплатформы OK, а покупки блокировались на десктопе, из-за чего игроки Одноклассников не приносили дохода.
+- Покупки: убран запрет на десктопную веб-версию (JS-проверка `IS_DESKTOP` по ширине окна и `device.is_desktop()`) — `VKWebAppShowOrderBox` поддерживается на Android, iOS, Mobile Web и Web у VK и OK.
+- Покупки: ответ `VKWebAppShowOrderBox` со `success: false` больше не считается успешной покупкой.
+- VK/OK: `mobile_iphone_ok` определяется как телефон, а не планшет.
+- Реклама: `check_timeout` по умолчанию 2.5 → 10 с, а таймаут проверки больше не отменяет interstitial. `VKWebAppCheckNativeAds` на холодном старте сам догружает материалы, и прежний лимит превращал первый показ сессии в «рекламы нет».
+- Реклама: `show_banner()` возвращает `success: false` и причину, если площадка не подтвердила показ. Раньше отчёт всегда был успешным.
+- Покупки: причина отказа площадки больше не теряется — `purchase()` возвращает `{ "error": ... }`, `purchase_failed` эмитит текст (а не общее «Purchase failed»).
+- Покупки: добавлен `payments.can_get_purchases()`; для VK/OK `false` — списка покупок у площадки нет, выдача только по серверному уведомлению.
+- VK/OK: `_isOK()` больше не зависит от одних launch params — резерв по `VKWebAppGetClientVersion` (`web-ok`, `mobile-web-ok`). Без этого OK считался ВКонтакте и игрок получал пустой/чужой `uniqueId`.
+- VK/OK: `is_available_method()` больше не заглушка `true` — спрашивает `bridge.supports()` / `supportsAsync()`.
+- VK/OK: `get_server_time()` учитывает `set_server_time_offset()` — раньше это были только часы устройства, которые игрок переводит.
+- VK/OK: `init_payments({ "signed": true })` больше не притворяется, что подпись есть — пишет предупреждение в лог.
+- Покупки: второе окно покупки поверх открытого больше не открывается — `purchase()` возвращает `{ "error": "Purchase already in progress" }`, добавлен `payments.is_purchase_in_flight()`.
+- Реклама: кулдаун межстраничных хранится в хранилище платформы (`unisdk_ads_last_interstitial`) и переживает перезагрузку — раньше он жил только в памяти, и игра могла спамить interstitial, за что VK снимает с каталога.
+- Сохранения: локальный бэкап привязан к `platform|app_id|uniqueId`, а не только к платформе — прогресс прошлого аккаунта в браузере больше не выдаётся следующему игроку; старые секции читаются как фолбэк.
+- Сохранения: `UniAtomicIO.write_string()` больше не удаляет старый файл перед переименованием — версия уводится в `.bak`, и сбой посреди записи не стирает сейв.
+- Реклама: в очередь событий рекламы попадают только «лишние» callback'и рекламных методов.
+- Игрок: неудачная загрузка аватарки в вебе пишется в лог (частая причина — отсутствие CORS у CDN фото).
+- Экспорт: отказывается удалять выходную папку, если она совпадает с проектом или содержит его.
+- Экспорт: ручные настройки Web-пресета (`custom_template`, `include_filter`, `head_include`, PWA-иконки и т. п.) больше не затираются при каждом экспорте — SDK задаёт только свои ключи.
+- Экспорт: версионируется payload — `index_<ts>.wasm`, `.pck` и audio-worklet, а `GODOT_CONFIG.executable`/`fileSizes` правятся согласованно. Раньше версия была только у `index.js`, и после обновления WebView мог отдать старые wasm/pck (белый экран).
 
 ### [1.3.2] - 2026-11-30
 
