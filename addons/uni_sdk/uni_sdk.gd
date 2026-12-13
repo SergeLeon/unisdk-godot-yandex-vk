@@ -169,6 +169,11 @@ func init(options: Dictionary = {}) -> bool:
 		environment._update_env(env_data)
 
 	await player._ensure_initialized()
+	# Кулдаун межстраничных хранится в хранилище платформы: без этого он
+	# обнулялся при каждой перезагрузке вкладки и игра спамила рекламой.
+	# Не ждём ответа: чтение хранилища не должно задерживать старт игры
+	# (пока метка не приехала, кулдаун считается пустым — это неопасно).
+	ads.load_cooldown_state()
 
 	is_initialized = true
 	_is_initializing = false

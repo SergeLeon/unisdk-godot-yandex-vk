@@ -72,14 +72,27 @@ const TIMEOUT_PATTERNS: PackedStringArray = [
 ## не приносит, поэтому внутренние лимиты подняты с запасом.
 const DEFAULT_INTERSTITIAL_TIMEOUT: float = 30.0
 const DEFAULT_REWARDED_TIMEOUT: float = 55.0
-## Сколько ждём ответ на быструю проверку «есть ли реклама». VKWebAppCheckNativeAds
-## отвечает быстро именно тогда, когда рекламы нет, — поэтому по этой проверке
-## можно отсечь пустой показ, не заставляя игрока ждать весь лимит.
-const DEFAULT_CHECK_TIMEOUT: float = 2.5
+## Сколько ждём ответ на быструю проверку «есть ли реклама».
+## VKWebAppCheckNativeAds быстро отвечает только когда материалы УЖЕ
+## предзагружены; при их отсутствии площадка сама запускает загрузку, и на
+## холодном старте это дольше 2.5 с. Слишком короткий лимит превращался в
+## «рекламы нет» и терял показы, поэтому запас большой, а по таймауту показ
+## больше не отменяется (см. _check_ads).
+const DEFAULT_CHECK_TIMEOUT: float = 10.0
+
+## Ключ в хранилище платформы: когда последний раз показывали interstitial.
+const COOLDOWN_MARK_KEY: String = "unisdk_ads_last_interstitial"
 
 var _core: Node
 var cooldown_duration: float = 60.0
-var _last_interstitial_time: float = -999999.0
+## Время последнего показа: монотонные часы (в пределах сессии) и системное
+## время (переживает перезагрузку вкладки). Кулдаун, который живёт только в
+## памяти, обнуляется при каждом обновлении страницы — и игра начинает
+## показывать межстраничные слишком часто. VK это запрещает.
+var _last_show_ticks: float = -1.0
+var _last_show_unix: float = 0.0
+var _cooldown_state_loaded: bool = false
+var _cooldown_state_storing: bool = false
 var is_banner_showing: bool = false
 var banner_height_pixels: int = 70
 
@@ -260,20 +273,30 @@ func _wait_until(flag: Array, timeout_sec: float) -> bool:
 
 
 ## Быстрая проверка «есть ли реклама в наличии» (VKWebAppCheckNativeAds).
-## Нужна, чтобы неудачный показ между уровнями не тянулся весь лимит:
-## если рекламы нет, VK отвечает на проверку быстро, и мы сразу продолжаем игру.
-## Нет ответа — считаем, что показывать нечего (false), и не ждём.
-func is_ad_available(format: String) -> bool:
+## Ответ площадки разбирается в тройственное состояние:
+##   known=true,  available=true  — материалы есть;
+##   known=true,  available=false — площадка явно сказала «нет»;
+##   known=false                  — площадка не ответила за check_timeout.
+## Последнее НЕ означает «рекламы нет»: на холодном старте площадка как раз
+## догружает материалы, и отменять показ по молчанию — терять показ.
+func _check_ads(format: String) -> Dictionary:
 	var response: Dictionary = await _await_with_timeout(
 		func(): return await _core.get_adapter().check_ad_available(format),
 		check_timeout)
 	if not response.get("success", false):
-		UniLogger.info("ads", "check %s: нет ответа за %.1fs (%s) — пропускаем показ" % [
+		UniLogger.info("ads", "check %s: нет ответа за %.1fs (%s)" % [
 			format, check_timeout, str(response.get("error", ""))])
-		return false
+		return { "known": false, "available": false, "error": str(response.get("error", "")) }
 	var available: bool = bool(response.get("available", false))
 	UniLogger.info("ads", "check %s: available=%s" % [format, str(available)])
-	return available
+	return { "known": true, "available": available, "error": "" }
+
+
+## Публичный ответ «есть ли реклама»: true только при явном подтверждении.
+## Для UI (скрыть кнопку) это безопасный дефолт, для показа — нет, см. _check_ads.
+func is_ad_available(format: String) -> bool:
+	var check: Dictionary = await _check_ads(format)
+	return bool(check.get("available", false))
 
 
 # ------------------------------------------------------------------
@@ -287,9 +310,43 @@ func can_show_interstitial() -> bool:
 
 
 func get_time_until_next_interstitial() -> float:
-	var now: float = Time.get_ticks_msec() / 1000.0
-	var elapsed: float = now - _last_interstitial_time
-	return max(0.0, cooldown_duration - elapsed)
+	var elapsed: float = _now_unix() - _last_show_unix
+	if _last_show_ticks >= 0.0:
+		# В пределах сессии монотонные часы точнее: перевод системного времени
+		# назад не должен сокращать кулдаун.
+		elapsed = maxf(elapsed, Time.get_ticks_msec() / 1000.0 - _last_show_ticks)
+	return clampf(cooldown_duration - elapsed, 0.0, cooldown_duration)
+
+
+## Подтягивает сохранённую метку последнего показа из хранилища платформы.
+## Вызывается один раз из UniSDK.init(), до первых вопросов про кулдаун.
+func load_cooldown_state() -> void:
+	if _cooldown_state_loaded:
+		return
+	_cooldown_state_loaded = true
+	var raw: String = await _core.get_adapter().storage_get(COOLDOWN_MARK_KEY, "")
+	if raw.is_empty() or not raw.is_valid_float():
+		return
+	_last_show_unix = maxf(_last_show_unix, raw.to_float())
+
+
+func _store_cooldown_state() -> void:
+	if _cooldown_state_storing:
+		return
+	_cooldown_state_storing = true
+	await _core.get_adapter().storage_set(COOLDOWN_MARK_KEY, str(_last_show_unix))
+	_cooldown_state_storing = false
+
+
+func _mark_interstitial_shown() -> void:
+	_last_show_ticks = Time.get_ticks_msec() / 1000.0
+	_last_show_unix = _now_unix()
+	# Запись в хранилище — не повод задерживать игру: игрок уже посмотрел ролик.
+	_store_cooldown_state()
+
+
+static func _now_unix() -> float:
+	return Time.get_unix_time_from_system()
 
 
 func can_show_rewarded() -> bool:
@@ -320,9 +377,12 @@ func show_interstitial() -> Dictionary:
 		return { "success": false, "was_shown": false, "error": err }
 
 	# Дешёвая проверка перед показом. Игрок не запускал эту рекламу сам, поэтому
-	# пустой показ не должен стоить ему 12 секунд ожидания: узнаём заранее,
-	# есть ли что показывать, и если нет — сразу отдаём управление игре.
-	if not await is_ad_available("interstitial"):
+	# пустой показ не должен стоить ему лишнего ожидания: если площадка ЯВНО
+	# сказала «рекламы нет» — сразу отдаём управление игре. Молчание площадки
+	# (таймаут проверки) показ не отменяет: на холодном старте она ещё грузит
+	# материалы, и отмена здесь — просто потерянный показ.
+	var check: Dictionary = await _check_ads("interstitial")
+	if check.get("known", false) and not check.get("available", false):
 		var reason := "No ads available"
 		_record("interstitial", "not_filled", false, reason)
 		interstitial_failed.emit(reason)
@@ -342,7 +402,7 @@ func show_interstitial() -> Dictionary:
 	var error_text: String = str(result.get("error", ""))
 
 	if success and was_shown:
-		_last_interstitial_time = Time.get_ticks_msec() / 1000.0
+		_mark_interstitial_shown()
 		_schedule_cooldown_timer()
 
 	_classify_result("interstitial", success, was_shown, error_text)
