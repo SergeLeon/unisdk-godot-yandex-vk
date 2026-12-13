@@ -23,7 +23,9 @@ var _info: Dictionary = {
 
 var _backup: Dictionary = {}
 var _backup_loaded: bool = false
-var _backup_platform: String = ""
+## Секция бэкапа: платформа + приложение + игрок. Без игрока в ключе локальный
+## бэкап предыдущего аккаунта в этом же браузере выдавался следующему игроку.
+var _backup_scope_key: String = ""
 
 var _avatar_cache: Dictionary = {}
 
@@ -280,11 +282,21 @@ func get_ids_per_game() -> Array[Dictionary]:
 func _current_platform() -> String:
 	return _core.get_platform()
 
+## Ключ секции бэкапа. Пересчитывается при каждом обращении: id игрока
+## появляется только после инициализации, а аккаунт в браузере может смениться.
+func _backup_scope() -> String:
+	var app_id: String = ""
+	var env: Variant = _core.get("environment")
+	if env != null and env.has_method("get_app_id"):
+		app_id = str(env.get_app_id())
+	return "%s|%s|%s" % [_current_platform(), app_id, get_id()]
+
 func _load_backup() -> void:
-	if _backup_loaded:
+	var scope: String = _backup_scope()
+	if _backup_loaded and scope == _backup_scope_key:
 		return
+	_backup_scope_key = scope
 	_backup_loaded = true
-	_backup_platform = _current_platform()
 	_backup = {}
 
 	if not FileAccess.file_exists(BACKUP_PATH):
@@ -305,7 +317,10 @@ func _load_backup() -> void:
 	if not (all is Dictionary):
 		return
 
-	var section: Variant = (all as Dictionary).get(_backup_platform, {})
+	# Старые версии SDK писали секции по имени платформы ("vk", "yandex") —
+	# читаем их как фолбэк, чтобы прогресс существующих игроков не потерялся.
+	var all_dict: Dictionary = all as Dictionary
+	var section: Variant = all_dict.get(scope, all_dict.get(_current_platform(), {}))
 	if section is Dictionary:
 		_backup = (section as Dictionary).duplicate(true)
 
@@ -320,7 +335,7 @@ func _save_backup() -> void:
 			if json.parse(text) == OK and json.data is Dictionary:
 				all = (json.data as Dictionary).duplicate(true)
 
-	all[_backup_platform] = _backup
+	all[_backup_scope_key] = _backup
 	UniAtomicIO.write_string(
 		ProjectSettings.globalize_path(BACKUP_PATH),
 		JSON.stringify(all)
@@ -345,6 +360,7 @@ func _filter_backup(keys: Variant) -> Dictionary:
 	return result
 
 func clear_backup() -> void:
+	_load_backup()
 	_backup.clear()
 	_save_backup()
 
@@ -389,6 +405,11 @@ func load_texture_from_url(url: String, fallback_text: String = "P") -> Texture2
 
 	var fallback := _generate_procedural_avatar(fallback_text)
 	_avatar_cache[url] = fallback
+	if _core.is_web():
+		# В вебе HTTPRequest — это XHR: без Access-Control-Allow-Origin от CDN
+		# фото не загрузится никогда. Раньше это молча превращалось в
+		# процедурный аватар, и понять причину было нельзя.
+		UniLogger.warn(TAG, "аватар не загружен (%s): проверь CORS у CDN фото" % url)
 	return fallback
 
 func _generate_procedural_avatar(label: String) -> Texture2D:
