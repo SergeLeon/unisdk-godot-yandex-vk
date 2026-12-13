@@ -170,6 +170,9 @@ static func export_enabled_platforms() -> Dictionary:
 
 static func _export_single_platform(p: UniPlatformProfile, godot_path: String, project_path: String) -> Dictionary:
 	var abs_dir := ProjectSettings.globalize_path(p.output_dir)
+	var unsafe: String = _unsafe_output_dir(abs_dir, project_path)
+	if not unsafe.is_empty():
+		return { "success": false, "error": unsafe }
 
 	var hosting_backup: Dictionary = {}
 	var hosting_path := abs_dir.path_join(p.hosting_config_name)
@@ -454,6 +457,21 @@ static func _zip_directory(source_dir: String, output_zip: String, exclude_names
 # ------------------------------------------------------------------
 #  Директории
 # ------------------------------------------------------------------
+
+## Экспорт стирает выходную папку целиком. Если в профиле платформы окажется
+## корень проекта (или папка выше него), это снесёт игру, а не сборку.
+## Возвращает текст ошибки или "" — если удалять безопасно.
+static func _unsafe_output_dir(abs_dir: String, project_dir: String) -> String:
+	var target: String = abs_dir.replace("\\", "/").simplify_path().trim_suffix("/")
+	var project: String = project_dir.replace("\\", "/").simplify_path().trim_suffix("/")
+	if target.is_empty():
+		return "Output dir is empty"
+	if project == target or project.begins_with(target + "/"):
+		# target — сам проект или его родитель: удаление уничтожит исходники.
+		return "Refusing to export into %s: it contains the project" % target
+	if target == project + "/.." or not target.contains("/"):
+		return "Refusing to export into %s: looks like a root directory" % target
+	return ""
 
 static func _make_dir_recursive(abs_path: String) -> bool:
 	if DirAccess.dir_exists_absolute(abs_path):
