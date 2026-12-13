@@ -69,7 +69,7 @@ static func create_presets_from_registry() -> Dictionary:
 			section = "preset.%d" % next_idx
 			next_idx += 1
 			created = true
-		_write_preset_section(cfg, section, p)
+		_write_preset_section(cfg, section, p, created)
 		results[p.id] = { "section": section, "created": created }
 
 	if cfg.save(presets_path) != OK:
@@ -243,6 +243,19 @@ static func _export_single_platform(p: UniPlatformProfile, godot_path: String, p
 		printerr("[UniSDK] Failed to add cache-busting: %s" % cb_res.get("error", "unknown"))
 
 	# ------------------------------------------------------------------
+	#  Cache-busting для самого payload (wasm/pck/worklets): у них нет
+	#  query-строки, поэтому версия входит в имя файла.
+	# ------------------------------------------------------------------
+	var pc_res := _add_payload_cache_busting(abs_dir, index_path)
+	if pc_res.get("success", false):
+		if pc_res.get("patched", false):
+			print("[UniSDK] Versioned payload: %s" % pc_res.get("message", ""))
+		else:
+			print("[UniSDK] Payload versioning skipped: %s" % pc_res.get("message", "nothing to rename"))
+	else:
+		printerr("[UniSDK] Failed to version payload: %s" % pc_res.get("error", "unknown"))
+
+	# ------------------------------------------------------------------
 
 	if p.create_hosting_config and not p.hosting_config_name.is_empty():
 		var hc_res := _create_hosting_config_file(abs_dir, p)
@@ -358,6 +371,82 @@ static func _add_cache_busting(index_html_path: String) -> Dictionary:
 	out.close()
 
 	return { "success": true, "patched": true, "error": "" }
+
+# ------------------------------------------------------------------
+#  Cache-busting payload (wasm / pck / worklets)
+# ------------------------------------------------------------------
+
+## Версия в имени файла для тех файлов, которые грузятся по URL без query.
+##
+## Почему не «?v=»: Godot собирает адреса из `GODOT_CONFIG.executable`
+## (`${exe}.wasm`, `${exe}.pck`, `${exe}.audio.worklet.js`), поэтому query
+## склеится в имя (`index?v=1.wasm`). Зато меняется само имя — значит
+## переименовываем файлы и `executable` вместе с ключами `fileSizes`.
+##
+## index.js здесь не переименовывается: его адрес уже версионируется
+## query-строкой в _add_cache_busting, а `variant/thread_support` SDK держит
+## выключенным, поэтому повторной загрузки лоадера по имени не происходит.
+static func _add_payload_cache_busting(abs_dir: String, index_html_path: String) -> Dictionary:
+	if not FileAccess.file_exists(index_html_path):
+		return { "success": false, "patched": false, "error": "index.html not found: %s" % index_html_path }
+
+	var file := FileAccess.open(index_html_path, FileAccess.READ)
+	if file == null:
+		return { "success": false, "patched": false, "error": "Cannot open %s" % index_html_path }
+	var content := file.get_as_text()
+	file.close()
+
+	var re_exec := RegEx.new()
+	if re_exec.compile("(executable\\s*:\\s*[\"'])index([\"'])") != OK:
+		return { "success": false, "patched": false, "error": "Cannot compile executable regex" }
+	if re_exec.search(content) == null:
+		# Другой формат GODOT_CONFIG (другая версия Godot) — не трогаем сборку.
+		return { "success": true, "patched": false, "message": "executable:\"index\" not found in index.html" }
+
+	var version := "%d" % int(Time.get_unix_time_from_system())
+	var new_base := "index_" + version
+
+	# Порядок важен: без wasm/pck сборка не запустится, поэтому сначала файлы,
+	# и только если все переименования удались — правим index.html.
+	var suffixes: PackedStringArray = [
+		"wasm", "pck", "side.wasm", "audio.worklet.js", "audio.position.worklet.js"
+	]
+	var renamed: PackedStringArray = []
+	for suffix in suffixes:
+		var from_path := abs_dir.path_join("index." + suffix)
+		if not FileAccess.file_exists(from_path):
+			continue
+		var to_path := abs_dir.path_join(new_base + "." + suffix)
+		if DirAccess.rename_absolute(from_path, to_path) != OK:
+			return { "success": false, "patched": false, "error": "Cannot rename %s" % from_path }
+		renamed.append(suffix)
+
+	if not ("wasm" in renamed) and not ("pck" in renamed):
+		return { "success": true, "patched": false, "message": "no wasm/pck next to index.html" }
+
+	var updated: String = re_exec.sub(content, "${1}%s${2}" % new_base, true)
+
+	var re_sizes := RegEx.new()
+	if re_sizes.compile("(fileSizes\\s*:\\s*\\{)([^}]*)(\\})") != OK:
+		return { "success": false, "patched": false, "error": "Cannot compile fileSizes regex" }
+	var sizes_match := re_sizes.search(updated)
+	if sizes_match != null:
+		var inner: String = sizes_match.get_string(2)
+		# Только "index." в начале ключа: их всего два (index.pck и index.wasm).
+		inner = inner.replace("\"index.", "\"%s." % new_base).replace("index.", "%s." % new_base)
+		updated = updated.substr(0, sizes_match.get_start(2)) + inner + updated.substr(sizes_match.get_end(2))
+
+	var out := FileAccess.open(index_html_path, FileAccess.WRITE)
+	if out == null:
+		return { "success": false, "patched": false, "error": "Cannot write %s" % index_html_path }
+	out.store_string(updated)
+	out.close()
+
+	return {
+		"success": true,
+		"patched": true,
+		"message": new_base + " (" + ",".join(renamed) + ")"
+	}
 
 # ------------------------------------------------------------------
 #  Hosting config
