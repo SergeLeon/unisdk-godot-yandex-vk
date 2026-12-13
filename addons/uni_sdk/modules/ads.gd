@@ -482,10 +482,18 @@ func show_banner() -> Dictionary:
 	if not is_banner_supported():
 		return { "success": false, "is_showing": false, "reason": "Not supported on this platform" }
 	var result: Dictionary = await _core.get_adapter().show_banner()
-	if result.get("stickyAdvIsShowing", false):
-		is_banner_showing = true
+	# Баннер считается показанным только если площадка это подтвердила.
+	# Раньше отчёт всегда был успешным, и «баннер включён, но не показывается»
+	# выглядело как нормальная работа.
+	var showing: bool = bool(result.get("stickyAdvIsShowing", false)) and bool(result.get("success", true))
+	is_banner_showing = showing
+	var reason_raw: Variant = result.get("reason", result.get("error", ""))
+	var reason: String = "" if reason_raw == null else str(reason_raw)
+	if showing:
 		banner_shown.emit()
-	banner_status_changed.emit(is_banner_showing, str(result.get("reason", "")))
+	else:
+		UniLogger.warn("ads", "banner не показан: %s" % (reason if not reason.is_empty() else "площадка не подтвердила показ"))
+	banner_status_changed.emit(showing, reason)
 	return result
 
 

@@ -525,12 +525,21 @@
                 self._safeSend('VKWebAppShowBannerAd', params, 5000, { result: false }, true)
                     .then(function (res) {
                         var showing = !!(res && res.result);
+                        var reason = null;
+                        if (!showing) {
+                            reason = (res && (res.error_msg || res.error_type ||
+                                (res.error_data && res.error_data.error_reason))) ||
+                                'Banner not shown';
+                        }
                         self._bannerShowing = showing;
                         if (callback) {
+                            // success отражает реальный факт показа, а не факт
+                            // вызова: иначе «баннер не показывается» неотличимо от
+                            // рабочего баннера и теряется молча.
                             callback(JSON.stringify({
-                                success: true,
+                                success: showing,
                                 stickyAdvIsShowing: showing,
-                                reason: null
+                                reason: reason
                             }));
                         }
                     });
