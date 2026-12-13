@@ -90,7 +90,7 @@
 
         var Bridge = {
             vkBridge: null, isInitialized: false, initCompleted: false,
-            pauseResumeCallback: null, launchParams: {}, userInfo: {},
+            pauseResumeCallback: null, launchParams: {}, clientVersion: {}, userInfo: {},
             _eventsSubscribed: false, _adRequestInFlight: false,
             _bannerShowing: false,
             _bannerCurrentOrientation: null,
@@ -104,7 +104,13 @@
             _isOK: function () {
                 var lp = this.launchParams || {};
                 var platform = lp.vk_platform || '';
-                return platform.indexOf('_ok') !== -1;
+                if (platform.indexOf('_ok') !== -1) return true;
+                // Launch params могли не прийти (тихий таймаут 3 с) — тогда
+                // площадку берём из клиентской версии: web-ok / android-ok /
+                // mobile-web-ok. Без этого OK считался ВКонтакте, и игрок
+                // получал чужой (пустой) uniqueId — а к нему привязаны покупки.
+                var clientPlatform = String((this.clientVersion || {}).platform || '');
+                return clientPlatform.indexOf('-ok') !== -1;
             },
 
             _safeSend: function (method, params, timeoutMs, fallbackValue, silentTimeout) {
@@ -151,6 +157,11 @@
                 pendingInfo.push(self._safeSend('VKWebAppGetLaunchParams', {}, 3000, {}, true).then(function (lp) {
                     self.launchParams = lp || {};
                 }));
+                // Страховка на случай, если launch params не пришли: в OK поле
+                // platform содержит web-ok / android / ios / mobile-web-ok.
+                pendingInfo.push(self._safeSend('VKWebAppGetClientVersion', {}, 3000, {}, true).then(function (cv) {
+                    self.clientVersion = cv || {};
+                }));
                 pendingInfo.push(self._safeSend('VKWebAppGetUserInfo', {}, 3000, {}, true).then(function (u) {
                     self.userInfo = u || {};
                     if (u && u.id) lsSet('__userinfo', u);
@@ -179,7 +190,32 @@
             setPauseResumeCallback: function (cb) { this.pauseResumeCallback = cb; },
             loadingReady: function () {}, gameplayStart: function () {}, gameplayStop: function () {},
             serverTime: function () { return Date.now(); },
-            isAvailableMethod: function (methodName, callback) { callback(JSON.stringify({ success: true, available: true })); },
+            // Честный ответ площадки, а не заглушка. Раньше метод всегда отвечал
+            // available: true, из-за чего feature-detection в игре врал: кнопка
+            // магазина или рекламы активна там, где вызов гарантированно упадёт.
+            // Молчание supports()-API — не «нет», а «неизвестно»: тогда true.
+            isAvailableMethod: function (methodName, callback) {
+                var self = this;
+                var reply = function (available) { callback(JSON.stringify({ success: true, available: !!available })); };
+                if (!self.vkBridge) { reply(false); return; }
+                var declared = null;
+                if (self.vkBridge.supports) {
+                    try { declared = !!self.vkBridge.supports(methodName); } catch (e) { declared = null; }
+                }
+                if (declared === true) { reply(true); return; }
+                if (typeof self.vkBridge.supportsAsync === 'function') {
+                    var settled = false;
+                    var finish = function (ok) { if (settled) return; settled = true; reply(ok); };
+                    setTimeout(function () { finish(declared === null); }, 3000);
+                    try {
+                        self.vkBridge.supportsAsync(methodName).then(function (ok) { finish(ok); },
+                            function () { finish(declared === null); });
+                    } catch (e) { finish(declared === null); }
+                    return;
+                }
+                // Проверить нечем: раз мост есть, считаем метод доступным.
+                reply(declared === null);
+            },
 
             getEnvironment: function () {
                 var lp = this.launchParams || {};
