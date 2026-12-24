@@ -70,6 +70,8 @@ func _ready() -> void:
 ## Документация
 
 - **[addons/uni_sdk/DOCUMENTATION.md](addons/uni_sdk/DOCUMENTATION.md)** — полный справочник: все модули и методы, настройки проекта, различия платформ, лимиты и лимиты ожидания рекламы, внутреннее устройство JS-мостов, патч Emscripten, mock-режим, миграция с Yandex-only SDK, troubleshooting, changelog.
+- **[Интеграция UniSDK в Godot-игру](addons/uni_sdk/guides/integration.md)** — методичка шаг за шагом: установка, старт, сохранения, реклама, покупки, экспорт, чек-лист.
+- **[Публикация в Яндекс.Играх и VK Играх](addons/uni_sdk/guides/publishing.md)** — доступы, требования площадок, лимиты карточек, размеры иконок/обложек/скриншотов, пошаговая подача на модерацию.
 - **[Лендинг](https://sergeleon.github.io/unisdk-godot-yandex-vk/)** — то же описание на одной странице.
 
 ⭐ Если UniSDK сэкономил вам время — [звезда на GitHub](https://github.com/SergeLeon/unisdk-godot-yandex-vk) помогает проекту находить других разработчиков.
