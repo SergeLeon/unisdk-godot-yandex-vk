@@ -519,38 +519,38 @@ static func _zip_directory(source_dir: String, output_zip: String, exclude_names
 	if packer.open(output_zip) != OK:
 		return false
 
-	var add_recursive: Callable
-	add_recursive = func(cur_dir: String, rel: String) -> int:
-		var dir := DirAccess.open(cur_dir)
-		if not dir:
-			return 0
-		var count := 0
-		dir.list_dir_begin()
-		var f := dir.get_next()
-		while not f.is_empty():
-			if f != "." and f != "..":
-				var full := cur_dir.path_join(f)
-				var entry := f if rel.is_empty() else rel.path_join(f)
-				entry = entry.replace("\\", "/")
-				if dir.current_is_dir():
-					count += add_recursive.call(full, entry)
-				else:
-					if f.ends_with(".zip") or f in exclude_names:
-						f = dir.get_next()
-						continue
-					var file := FileAccess.open(full, FileAccess.READ)
-					if file:
-						packer.start_file(entry)
-						packer.write_file(file.get_buffer(file.get_length()))
-						packer.close_file()
-						count += 1
-			f = dir.get_next()
-		dir.list_dir_end()
-		return count
-
-	add_recursive.call(source_dir, "")
+	_zip_add_recursive(packer, source_dir, "", exclude_names)
 	packer.close()
 	return true
+
+
+static func _zip_add_recursive(packer: ZIPPacker, cur_dir: String, rel: String, exclude_names: Array[String]) -> int:
+	var dir := DirAccess.open(cur_dir)
+	if not dir:
+		return 0
+	var count := 0
+	dir.list_dir_begin()
+	var f := dir.get_next()
+	while not f.is_empty():
+		if f != "." and f != "..":
+			var full := cur_dir.path_join(f)
+			var entry := f if rel.is_empty() else rel.path_join(f)
+			entry = entry.replace("\\", "/")
+			if dir.current_is_dir():
+				count += _zip_add_recursive(packer, full, entry, exclude_names)
+			else:
+				if f.ends_with(".zip") or f in exclude_names:
+					f = dir.get_next()
+					continue
+				var file := FileAccess.open(full, FileAccess.READ)
+				if file:
+					packer.start_file(entry)
+					packer.write_file(file.get_buffer(file.get_length()))
+					packer.close_file()
+					count += 1
+		f = dir.get_next()
+	dir.list_dir_end()
+	return count
 
 # ------------------------------------------------------------------
 #  Директории
