@@ -451,7 +451,16 @@ func get_leaderboard_entries(name: String, options: Dictionary = {}) -> Dictiona
 	return _leaderboard_error("getLeaderboardEntries", res, "Entries failed")
 
 # --- Payments ---
+## Ошибки кассы не теряем: пишем в лог и в last_error (модуль отдаёт причину
+## наружу), чтобы было видно, почему не пришёл каталог/список покупок или
+## почему не погасилась покупка.
+func _payment_error(method: String, res: Dictionary, fallback: String) -> String:
+	last_error = str(res.get("error", fallback))
+	UniLogger.warn(TAG, "%s failed: %s" % [method, last_error])
+	return last_error
+
 func init_payments(options: Dictionary = {}) -> bool:
+	last_error = ""
 	var res: Dictionary
 	if is_web():
 		res = await call_js_async("initPayments", [JSON.stringify(options)])
@@ -459,9 +468,13 @@ func init_payments(options: Dictionary = {}) -> bool:
 		if _core.mock_bridge:
 			_core.mock_bridge.is_signed = bool(options.get("signed", _core.mock_bridge.is_signed))
 		res = { "success": true }
-	return res.get("success", false)
+	if res.get("success", false):
+		return true
+	_payment_error("initPayments", res, "initPayments failed")
+	return false
 
 func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
+	last_error = ""
 	var res: Dictionary
 	var options: Dictionary = { "id": product_id, "developerPayload": developer_payload }
 	if is_web():
@@ -470,27 +483,62 @@ func purchase(product_id: String, developer_payload: String = "") -> Dictionary:
 		res = _core.mock_bridge.purchase(options)
 	if res.get("success", false):
 		return res.get("data", {})
-	return { "error": str(res.get("error", "Purchase failed")) }
+	var err: String = str(res.get("error", "Purchase failed"))
+	last_error = err
+	UniLogger.warn(TAG, "purchase failed: %s" % err)
+	return { "error": err }
 
 func get_purchases() -> Array:
+	last_error = ""
 	if is_web():
 		var res: Dictionary = await call_js_async("getPurchases")
-		return res.get("data", []) if res.get("success", false) else []
-	return _core.mock_bridge.get_purchases()
+		if res.get("success", false):
+			var data_web: Variant = res.get("data", [])
+			return data_web if data_web is Array else []
+		_payment_error("getPurchases", res, "getPurchases failed")
+		return []
+	var mock_res: Dictionary
+	if _core.mock_bridge.has_method("get_purchases_result"):
+		mock_res = _core.mock_bridge.get_purchases_result()
+	else:
+		mock_res = { "success": true, "data": _core.mock_bridge.get_purchases() }
+	if mock_res.get("success", false):
+		var data_mock: Variant = mock_res.get("data", [])
+		return data_mock if data_mock is Array else []
+	_payment_error("getPurchases", mock_res, "getPurchases failed")
+	return []
 
 func get_catalog() -> Array:
+	last_error = ""
 	if is_web():
 		var res: Dictionary = await call_js_async("getCatalog")
-		return res.get("data", []) if res.get("success", false) else []
-	return _core.mock_bridge.get_catalog()
+		if res.get("success", false):
+			var data_web: Variant = res.get("data", [])
+			return data_web if data_web is Array else []
+		_payment_error("getCatalog", res, "getCatalog failed")
+		return []
+	var mock_res: Dictionary
+	if _core.mock_bridge.has_method("get_catalog_result"):
+		mock_res = _core.mock_bridge.get_catalog_result()
+	else:
+		mock_res = { "success": true, "data": _core.mock_bridge.get_catalog() }
+	if mock_res.get("success", false):
+		var data_mock: Variant = mock_res.get("data", [])
+		return data_mock if data_mock is Array else []
+	_payment_error("getCatalog", mock_res, "getCatalog failed")
+	return []
 
 func consume_purchase(purchase_token: String) -> bool:
+	last_error = ""
 	var res: Dictionary
 	if is_web():
 		res = await call_js_async("consumePurchase", [purchase_token])
 	else:
 		res = _core.mock_bridge.consume_purchase(purchase_token)
-	return res.get("success", false)
+	if res.get("success", false):
+		return true
+	_payment_error("consumePurchase", res, "consumePurchase failed")
+	return false
 
 # --- Storage ---
 func storage_get(key: String, default_value: String = "") -> String:

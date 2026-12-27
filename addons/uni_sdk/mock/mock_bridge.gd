@@ -23,9 +23,9 @@ var _mock_catalog: Array[Dictionary] = [
 		"price": "50 YAN",
 		"priceValue": "50",
 		"priceCurrencyCode": "YAN",
-		"currencyImageSmall": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
-		"currencyImageMedium": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
-		"currencyImageSvg": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg"
+		"currencyImageSmall": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
+		"currencyImageMedium": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
+		"currencyImageSvg": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg"
 	},
 	{
 		"id": "no_ads",
@@ -35,9 +35,9 @@ var _mock_catalog: Array[Dictionary] = [
 		"price": "100 YAN",
 		"priceValue": "100",
 		"priceCurrencyCode": "YAN",
-		"currencyImageSmall": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
-		"currencyImageMedium": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
-		"currencyImageSvg": "https://yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg"
+		"currencyImageSmall": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
+		"currencyImageMedium": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg",
+		"currencyImageSvg": "//yastatic.net/s3/doc-binary/src/dev/games/ru/index/yan.svg"
 	}
 ]
 var _banner_showing: bool = false
@@ -46,7 +46,8 @@ var _shortcut_installed: bool = false
 var is_signed: bool = false
 ## Инъекция сбоев для тестов: method -> текст ошибки. Не сохраняется в файл.
 ## Ключи: leaderboard_entries, leaderboard_player_entry, leaderboard_score,
-## banner_show, banner_status, purchase.
+## banner_show, banner_status, purchase, get_catalog, get_purchases,
+## consume_purchase.
 var _mock_errors: Dictionary = {}
 
 func _init() -> void:
@@ -435,6 +436,19 @@ func get_catalog() -> Array[Dictionary]:
 func get_purchases() -> Array[Dictionary]:
 	return _mock_purchases
 
+## Обёртки для адаптера: умеют отдать инъекцию сбоя в формате площадки.
+func get_catalog_result() -> Dictionary:
+	var err := _forced_error("get_catalog")
+	if not err.is_empty():
+		return err
+	return { "success": true, "data": _mock_catalog }
+
+func get_purchases_result() -> Dictionary:
+	var err := _forced_error("get_purchases")
+	if not err.is_empty():
+		return err
+	return { "success": true, "data": _mock_purchases }
+
 func purchase(options: Dictionary) -> Dictionary:
 	var err := _forced_error("purchase")
 	if not err.is_empty():
@@ -453,6 +467,9 @@ func purchase(options: Dictionary) -> Dictionary:
 	return { "success": true, "data": purchase_entry }
 
 func consume_purchase(token: String) -> Dictionary:
+	var err := _forced_error("consume_purchase")
+	if not err.is_empty():
+		return err
 	for i: int in range(_mock_purchases.size()):
 		if _mock_purchases[i].get("purchaseToken") == token:
 			_mock_purchases.remove_at(i)

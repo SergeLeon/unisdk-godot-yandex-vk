@@ -1,7 +1,7 @@
 # UniSDK — полная документация
 
 > Справочник по модулям, настройкам проекта, различиям платформ и внутреннему устройству JS-мостов.
-> Актуально для версии **1.4.0**. Краткий обзор и установка — в [README.md](README.md).
+> Актуально для версии **1.5.0**. Краткий обзор и установка — в [README.md](README.md).
 
 ---
 
@@ -639,6 +639,9 @@ if UniSDK.payments.can_purchase():
 >
 > ⚠️ Окно покупки одно на игру: `purchase()` во время уже открытого окна сразу вернёт `{ "error": "Purchase already in progress" }`. Состояние доступно через `payments.is_purchase_in_flight()` — гаси кнопку, пока окно открыто.
 
+- **Ошибки кассы не теряются.** `UniPayments.last_error` (и `adapter.last_error`) хранит причину последней неудачи `init_payments` / `purchase` / `get_catalog` / `get_purchases` / `consume_purchase`; адаптер пишет её в `UniLogger.warn` с текстом площадки. Пустой каталог или список покупок может быть и успешным ответом — ориентируйся на `last_error`.
+- **Цена и валюта — из `IProduct`.** `get_price_formatted(product)` возвращает строку `IProduct.price` (валюта может быть `RUB`, `YAN` и т.п. — не хардкодить), `IProduct.priceCurrencyCode` — код валюты. `get_currency_icon_url(product, size = "medium")` возвращает абсолютный URL иконки валюты из `IProduct.getPriceCurrencyImage` (`//yastatic.net/...` → `https://...`, запасные поля `currencyImageMedium` / `currencyImageSmall` / `currencyImageSvg`). JS-мост `getCatalog` уже резолвит протокол-относительные URL через `location.protocol`.
+
 ### Хранилище
 
 ```gdscript
@@ -965,7 +968,8 @@ VK Dev Console → ваше приложение → **Manage → Cache** → **
 - **Задержки**: эмуляция рекламы (0.5–0.8 сек).
 - **Capability-методы**: до первого действия возвращают `true`; дальше отражают реальное состояние (после `request_review()` отзыв больше не «доступен», в течение кулдауна `can_show_interstitial()` вернёт `false`).
 - **Лидерборды как на площадке**: mock проверяет лимиты опций (`quantityTop` 1..20, `quantityAround` 1..10, сумма ≤ 20 — иначе `{success: false, error}`), считает `rank`/`userRank` по очкам, учитывает `quantityTop`/`quantityAround`/`includeUser`; `get_leaderboard_player_entry()` без записи игрока отдаёт ошибку `LEADERBOARD_PLAYER_NOT_PRESENT`, как Яндекс.
-- **Инъекция сбоев для тестов**: `mock_bridge.set_forced_error(method, message)` / `mock_bridge.clear_forced_errors()`; ключи: `leaderboard_entries`, `leaderboard_player_entry`, `leaderboard_score`, `banner_show`, `banner_status`, `purchase`. Сбои живут в памяти и не сохраняются в `unisdk_mock_data.json`.
+- **Инъекция сбоев для тестов**: `mock_bridge.set_forced_error(method, message)` / `mock_bridge.clear_forced_errors()`; ключи: `leaderboard_entries`, `leaderboard_player_entry`, `leaderboard_score`, `banner_show`, `banner_status`, `purchase`, `get_catalog`, `get_purchases`, `consume_purchase`. Сбои живут в памяти и не сохраняются в `unisdk_mock_data.json`.
+- **Каталог как на площадке**: URL иконок валюты в mock-каталоге протокол-относительные (`//yastatic.net/...`), как их отдаёт `getPriceCurrencyImage` — это ловит ошибки нормализации URL в играх; `UniPayments.get_currency_icon_url` приводит их к `https://`.
 
 ### Сброс данных
 
@@ -1162,16 +1166,23 @@ if UniSDK.feedback.is_review_supported():
 
 ### [Unreleased]
 
+### [1.5.0] - 2026-12-27
+
 #### Added
 - Единая таблица возможностей площадок `UniPlatformRegistry.CAPABILITIES` (+ `supports(platform, capability)`, `get_capabilities(platform)`, `leaderboard_limit(key)`); модули лидербордов, платежей, отзывов и ярлыков переведены на неё. `ok` — алиас `vk`; неизвестная платформа получает все `false`.
 - `PlatformAdapter.last_error` / `get_last_error()` и `UniLeaderboards.last_error`: причина последней ошибки лидерборда (404, лимит, неверные опции, нет авторизации). Ошибки лидербордов логируются (`UniLogger.warn`) с текстом площадки вместо молчаливого `{}`.
 - Mock: инъекция сбоев `set_forced_error(method, message)` / `clear_forced_errors()` для `leaderboard_entries`, `leaderboard_player_entry`, `leaderboard_score`, `banner_show`, `banner_status`, `purchase`.
 - Mock: `get_leaderboard_entries()` проверяет лимиты опций, считает `rank`/`userRank` по очкам, поддерживает `quantityTop`/`quantityAround`/`includeUser`; `get_leaderboard_player_entry()` без записи возвращает ошибку `LEADERBOARD_PLAYER_NOT_PRESENT`.
+- `UniPayments.last_error` + логирование ошибок кассы (`UniLogger.warn` с текстом площадки) для `init_payments`, `purchase`, `get_catalog`, `get_purchases`, `consume_purchase`; `adapter.last_error` заполняется и для платежей.
+- `UniPayments.get_currency_icon_url(product, size = "medium")` — абсолютный URL иконки портальной валюты из `IProduct.getPriceCurrencyImage` (нормализует протокол-относительный `//...` в `https://...`, умеет запасные поля `currencyImageMedium/Small/Svg`).
+- Mock: инъекция сбоев `get_catalog`, `get_purchases`, `consume_purchase` (через `get_catalog_result()` / `get_purchases_result()` и `consume_purchase()`).
 
 #### Changed
 - `UniLeaderboards`: опции `get_entries()` нормализуются в одном месте (`quantityTop` 1..20, `quantityAround` 1..10, сумма ≤ 20); адаптер больше не подрезает их повторно. Таймауты чтения лидербордов — 10–12 с из `LEADERBOARDS_LIMITS` вместо общего 60 с.
 - `UniLeaderboards`: разделены `is_get_entries_supported()` / `is_set_score_supported()` (возможность платформы) и `can_get_entries()` / `can_set_score()` (с учётом требуемой авторизации).
 - `ads.show_banner()` всегда возвращает нормализованный `{success, is_showing, reason}`; `reason` — строка (не `null`), при отказе не пустая, `success` учитывает подтверждение показа. `get_banner_status()` возвращает `{is_showing, reason}` с нормализованной причиной.
+- JS-мост Яндекса `getCatalog` резолвит протокол-относительные URL (`//yastatic.net/...`, включая иконки валюты и `imageURI`) в абсолютные через `location.protocol` — игры получают готовые URL, пригодные для `HTTPRequest`/`TextureRect`.
+- Mock-каталог отдаёт иконки валюты протокол-относительными (`//...`), как реальный SDK.
 
 #### Fixed
 - OK больше не получает полный лидерборд, каталог покупок, отзывы и ярлык на десктопе: проверки пошли через общую таблицу возможностей (`platform != "vk"` ошибочно считал `ok` поддерживаемым).
