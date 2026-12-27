@@ -22,9 +22,9 @@ func is_shortcut_supported() -> bool:
 	if not _core.is_initialized:
 		return true
 	var platform: String = _core.get_platform()
-	if platform == "mock":
-		return true
-	if platform == "vk":
+	if not UniPlatformRegistry.supports(platform, "shortcut"):
+		return false
+	if UniPlatformRegistry.supports(platform, "shortcut_mobile_only"):
 		return not _core.device.is_desktop()
 	return true
 

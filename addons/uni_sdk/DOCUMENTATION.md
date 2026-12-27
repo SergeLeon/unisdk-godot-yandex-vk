@@ -441,9 +441,9 @@ TranslationServer.set_locale(lang)
 | `UniSDK.payments` | `is_catalog_supported()` / `can_get_catalog()` | Платформа поддерживает каталог |
 | `UniSDK.payments` | `is_purchases_list_supported()` / `can_get_purchases()` | Можно перечитать покупки (VK/OK — нет) |
 | `UniSDK.payments` | `is_purchase_in_flight()` | Окно покупки уже открыто (гаси кнопку) |
-| `UniSDK.leaderboards` | `is_set_score_supported()` / `can_set_score()` | Платформа + авторизация |
-| `UniSDK.leaderboards` | `is_get_entries_supported()` / `can_get_entries()` | Платформа + авторизация |
-| `UniSDK.leaderboards` | `is_full_leaderboard_available()` | Доступен ли полный топ |
+| `UniSDK.leaderboards` | `is_set_score_supported()` / `can_set_score()` | Платформа умеет / можно сейчас (платформа + авторизация) |
+| `UniSDK.leaderboards` | `is_get_entries_supported()` / `can_get_entries()` | Платформа умеет / можно сейчас (платформа + авторизация) |
+| `UniSDK.leaderboards` | `is_full_leaderboard_available()` | Доступен ли полный топ (VK/OK — `false`) |
 | `UniSDK.feedback` | `is_review_supported()` / `can_request_review()` | Платформа поддерживает отзывы |
 | `UniSDK.shortcut` | `is_shortcut_supported()` / `can_show_shortcut()` | Платформа поддерживает ярлыки |
 | `UniSDK.player` | `is_auth_dialog_supported()` / `can_open_auth_dialog()` | Платформа поддерживает диалог входа |
@@ -481,7 +481,20 @@ review_button.visible = UniSDK.feedback.is_review_supported() \
     and (await UniSDK.feedback.can_review()).get("value", false)
 ```
 
-> ⚠️ Capability-методы безопасно вызывать до инициализации: пока `is_initialized == false`, `is_*_supported()` возвращает `true` оптимистично, чтобы UI не мигал. Исключения — `payments.is_catalog_supported()` и `leaderboards.is_full_leaderboard_available()`: они отвечают по платформе и на VK дают `false` сразу. После `UniSDK.ensure_initialized()` результат точный.
+> ⚠️ Capability-методы безопасно вызывать до инициализации: пока `is_initialized == false`, `is_*_supported()` возвращает `true` оптимистично, чтобы UI не мигал. Исключения — `payments.is_catalog_supported()`, `payments.is_purchases_list_supported()` и `leaderboards.is_full_leaderboard_available()`: они отвечают по платформе и на VK/OK дают `false` сразу. После `UniSDK.ensure_initialized()` результат точный.
+
+### Единая таблица возможностей платформ
+
+Возможности площадок собраны в `UniPlatformRegistry.CAPABILITIES` (`core/platform_registry.gd`) — модули не разбрасывают `if platform == "vk"` по коду:
+
+```gdscript
+UniPlatformRegistry.supports("yandex", "leaderboards_full") # true
+UniPlatformRegistry.supports("ok", "leaderboards_full")     # false (ok — алиас vk)
+UniPlatformRegistry.supports("unknown", "payments_catalog") # false (неизвестная платформа — консервативно)
+var caps: Dictionary = UniPlatformRegistry.get_capabilities(platform)
+```
+
+Ключи: `leaderboards_full`, `leaderboards_entry`, `leaderboards_entries_require_auth`, `leaderboards_score`, `leaderboards_score_requires_auth`, `payments_catalog`, `payments_list`, `feedback_review`, `shortcut`, `shortcut_mobile_only`. `is_*_supported()` отвечает только за возможность платформы, `can_*()` — за возможность с учётом требуемой авторизации. Добавляя площадку, расширяй таблицу; неизвестная платформа получает все `false`.
 
 ---
 
@@ -524,9 +537,14 @@ var state: String = UniSDK.ads.get_format_state("rewarded")
 
 # Баннеры
 if UniSDK.ads.can_show_banner():
-    await UniSDK.ads.show_banner()
+    var banner: Dictionary = await UniSDK.ads.show_banner()
+    # Нормализованный ответ на всех площадках:
+    # { success, is_showing, reason, ...сырые поля площадки }
+    # reason — всегда строка (не null); при отказе/ошибке — причина,
+    # при успешном показе пустая. is_showing = площадка подтвердила показ.
     await UniSDK.ads.hide_banner()
-    var status = await UniSDK.ads.get_banner_status()
+    var status: Dictionary = await UniSDK.ads.get_banner_status()
+    # { is_showing, reason }
 ```
 
 > ⏱ Кулдаун межстраничных хранится в хранилище платформы (ключ `unisdk_ads_last_interstitial`): он переживает перезагрузку вкладки, поэтому «обнулить» его повторным запуском игры нельзя. Одна запись в хранилище на показ (лимит 1000 вызовов/час от этого не страдает: interstitial не чаще кулдауна).
@@ -591,7 +609,16 @@ if UniSDK.leaderboards.can_get_entries():
     var top = await UniSDK.leaderboards.get_entries("highscores", {
         "quantityTop": 10, "includeUser": true
     })
+    if top.is_empty():
+        # Это ошибка (или неподдерживаемая площадка), а не «пустая доска»:
+        # причина — в last_error (404, лимит запросов, неверные опции, нет входа).
+        print("leaderboard error: ", UniSDK.leaderboards.last_error)
 ```
+
+- **Ошибки не теряются.** Адаптеры пишут причину в `UniLogger.warn` и в `adapter.last_error`; модуль отдаёт её в `UniSDK.leaderboards.last_error` (пустая строка — ошибки не было). Пустой `{}` у `get_entries()`/`get_player_entry()`/`get_description()` означает ошибку или неподдерживаемую платформу; успешный ответ с пустой доской приходит словарём с `entries: []`.
+- **Опции нормализуются в одном месте** (`UniLeaderboards`): `quantityTop` → 1..20, `quantityAround` → 1..10, сумма `quantityTop + quantityAround` ≤ 20 (иначе площадка может отклонить запрос целиком). Адаптер опции больше не подрезает. Значения по умолчанию — как у SDK площадки (5 и 5).
+- **Таймауты чтения** — короткие, из `UniPlatformRegistry.LEADERBOARDS_LIMITS` (`entries_timeout_sec` 12, `player_entry_timeout_sec` 12, `description_timeout_sec` 10, `score_timeout_sec` 12), а не общий 60 с.
+- `is_get_entries_supported()` / `is_set_score_supported()` — чистая возможность платформы; `can_get_entries()` / `can_set_score()` дополнительно учитывают требуемую авторизацию (`leaderboards_entries_require_auth` / `leaderboards_score_requires_auth` в таблице возможностей). На VK/OK полного топа нет (`is_full_leaderboard_available() == false`), `get_entries()` возвращает только запись игрока.
 
 ### Платежи
 
@@ -937,6 +964,8 @@ VK Dev Console → ваше приложение → **Manage → Cache** → **
 - **Хранение**: `user://unisdk_mock_data.json` (атомарная запись).
 - **Задержки**: эмуляция рекламы (0.5–0.8 сек).
 - **Capability-методы**: до первого действия возвращают `true`; дальше отражают реальное состояние (после `request_review()` отзыв больше не «доступен», в течение кулдауна `can_show_interstitial()` вернёт `false`).
+- **Лидерборды как на площадке**: mock проверяет лимиты опций (`quantityTop` 1..20, `quantityAround` 1..10, сумма ≤ 20 — иначе `{success: false, error}`), считает `rank`/`userRank` по очкам, учитывает `quantityTop`/`quantityAround`/`includeUser`; `get_leaderboard_player_entry()` без записи игрока отдаёт ошибку `LEADERBOARD_PLAYER_NOT_PRESENT`, как Яндекс.
+- **Инъекция сбоев для тестов**: `mock_bridge.set_forced_error(method, message)` / `mock_bridge.clear_forced_errors()`; ключи: `leaderboard_entries`, `leaderboard_player_entry`, `leaderboard_score`, `banner_show`, `banner_status`, `purchase`. Сбои живут в памяти и не сохраняются в `unisdk_mock_data.json`.
 
 ### Сброс данных
 
@@ -1132,6 +1161,22 @@ if UniSDK.feedback.is_review_supported():
 Даты проставлены только у версий с тегами (1.3.x): теги 1.0.0 и 1.2.0 в репозитории не сохранились.
 
 ### [Unreleased]
+
+#### Added
+- Единая таблица возможностей площадок `UniPlatformRegistry.CAPABILITIES` (+ `supports(platform, capability)`, `get_capabilities(platform)`, `leaderboard_limit(key)`); модули лидербордов, платежей, отзывов и ярлыков переведены на неё. `ok` — алиас `vk`; неизвестная платформа получает все `false`.
+- `PlatformAdapter.last_error` / `get_last_error()` и `UniLeaderboards.last_error`: причина последней ошибки лидерборда (404, лимит, неверные опции, нет авторизации). Ошибки лидербордов логируются (`UniLogger.warn`) с текстом площадки вместо молчаливого `{}`.
+- Mock: инъекция сбоев `set_forced_error(method, message)` / `clear_forced_errors()` для `leaderboard_entries`, `leaderboard_player_entry`, `leaderboard_score`, `banner_show`, `banner_status`, `purchase`.
+- Mock: `get_leaderboard_entries()` проверяет лимиты опций, считает `rank`/`userRank` по очкам, поддерживает `quantityTop`/`quantityAround`/`includeUser`; `get_leaderboard_player_entry()` без записи возвращает ошибку `LEADERBOARD_PLAYER_NOT_PRESENT`.
+
+#### Changed
+- `UniLeaderboards`: опции `get_entries()` нормализуются в одном месте (`quantityTop` 1..20, `quantityAround` 1..10, сумма ≤ 20); адаптер больше не подрезает их повторно. Таймауты чтения лидербордов — 10–12 с из `LEADERBOARDS_LIMITS` вместо общего 60 с.
+- `UniLeaderboards`: разделены `is_get_entries_supported()` / `is_set_score_supported()` (возможность платформы) и `can_get_entries()` / `can_set_score()` (с учётом требуемой авторизации).
+- `ads.show_banner()` всегда возвращает нормализованный `{success, is_showing, reason}`; `reason` — строка (не `null`), при отказе не пустая, `success` учитывает подтверждение показа. `get_banner_status()` возвращает `{is_showing, reason}` с нормализованной причиной.
+
+#### Fixed
+- OK больше не получает полный лидерборд, каталог покупок, отзывы и ярлык на десктопе: проверки пошли через общую таблицу возможностей (`platform != "vk"` ошибочно считал `ok` поддерживаемым).
+- `payments.is_purchases_list_supported()` и `payments.is_catalog_supported()` возвращают `false` для OK, как и для VK.
+- VK: `set_leaderboard_score()` пишет причину в `last_error` при неудачной записи в player data.
 
 ### [1.4.0] - 2026-12-02
 

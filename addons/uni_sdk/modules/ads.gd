@@ -478,23 +478,36 @@ func show_rewarded() -> Dictionary:
 #  Banner
 # ------------------------------------------------------------------
 
+func _banner_reason(raw: Dictionary) -> String:
+	var reason_raw: Variant = raw.get("reason", raw.get("error", ""))
+	if reason_raw == null:
+		return ""
+	return str(reason_raw)
+
 func show_banner() -> Dictionary:
 	if not is_banner_supported():
 		return { "success": false, "is_showing": false, "reason": "Not supported on this platform" }
-	var result: Dictionary = await _core.get_adapter().show_banner()
+	var raw: Dictionary = await _core.get_adapter().show_banner()
 	# Баннер считается показанным только если площадка это подтвердила.
 	# Раньше отчёт всегда был успешным, и «баннер включён, но не показывается»
 	# выглядело как нормальная работа.
-	var showing: bool = bool(result.get("stickyAdvIsShowing", false)) and bool(result.get("success", true))
+	var showing: bool = bool(raw.get("stickyAdvIsShowing", raw.get("is_showing", false))) and bool(raw.get("success", true))
 	is_banner_showing = showing
-	var reason_raw: Variant = result.get("reason", result.get("error", ""))
-	var reason: String = "" if reason_raw == null else str(reason_raw)
+	var reason: String = _banner_reason(raw)
+	if not showing and reason.is_empty():
+		reason = "not_confirmed"
 	if showing:
 		banner_shown.emit()
 	else:
-		UniLogger.warn("ads", "banner не показан: %s" % (reason if not reason.is_empty() else "площадка не подтвердила показ"))
+		UniLogger.warn("ads", "banner не показан: %s" % reason)
 	banner_status_changed.emit(showing, reason)
-	return result
+	# Единая форма ответа на всех площадках: success / is_showing / reason
+	# (reason никогда не null — иначе в логах и UI всплывает "<null>").
+	var normalized: Dictionary = raw.duplicate()
+	normalized["success"] = bool(raw.get("success", true)) and showing
+	normalized["is_showing"] = showing
+	normalized["reason"] = reason
+	return normalized
 
 
 func hide_banner() -> Dictionary:
@@ -506,10 +519,11 @@ func hide_banner() -> Dictionary:
 
 
 func get_banner_status() -> Dictionary:
-	var result: Dictionary = await _core.get_adapter().get_banner_status()
-	is_banner_showing = result.get("stickyAdvIsShowing", result.get("is_showing", false))
-	banner_status_changed.emit(is_banner_showing, str(result.get("reason", "")))
-	return { "is_showing": is_banner_showing, "reason": str(result.get("reason", "")) }
+	var raw: Dictionary = await _core.get_adapter().get_banner_status()
+	is_banner_showing = bool(raw.get("stickyAdvIsShowing", raw.get("is_showing", false)))
+	var reason: String = _banner_reason(raw)
+	banner_status_changed.emit(is_banner_showing, reason)
+	return { "is_showing": is_banner_showing, "reason": reason }
 
 
 # ------------------------------------------------------------------

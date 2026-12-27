@@ -5,6 +5,93 @@ extends RefCounted
 const LIST_KEY := "uni_sdk/platform_list"
 const PLATFORM_KEY_PREFIX := "uni_sdk/platforms/"
 
+## Единая таблица возможностей площадок. Модули не должны разбрасывать
+## `if platform == "yandex/vk"` по коду: всё, что зависит от площадки, берём
+## отсюда. `ok` ходит через VK-адаптер, поэтому алиасится на `vk`.
+## Неизвестная площадка получает консервативный набор (всё false) — лучше
+## скрыть фичу, чем показать нерабочую кнопку.
+const CAPABILITIES := {
+	"yandex": {
+		"leaderboards_full": true,
+		"leaderboards_entry": true,
+		"leaderboards_entries_require_auth": true,
+		"leaderboards_score": true,
+		"leaderboards_score_requires_auth": true,
+		"payments_catalog": true,
+		"payments_list": true,
+		"feedback_review": true,
+		"shortcut": true,
+		"shortcut_mobile_only": false,
+	},
+	"vk": {
+		"leaderboards_full": false,
+		"leaderboards_entry": true,
+		"leaderboards_entries_require_auth": false,
+		"leaderboards_score": true,
+		"leaderboards_score_requires_auth": false,
+		"payments_catalog": false,
+		"payments_list": false,
+		"feedback_review": false,
+		"shortcut": true,
+		"shortcut_mobile_only": true,
+	},
+	"mock": {
+		"leaderboards_full": true,
+		"leaderboards_entry": true,
+		"leaderboards_entries_require_auth": false,
+		"leaderboards_score": true,
+		"leaderboards_score_requires_auth": false,
+		"payments_catalog": true,
+		"payments_list": true,
+		"feedback_review": true,
+		"shortcut": true,
+		"shortcut_mobile_only": false,
+	},
+}
+const PLATFORM_ALIASES := { "ok": "vk" }
+const UNKNOWN_CAPABILITIES := {
+	"leaderboards_full": false,
+	"leaderboards_entry": false,
+	"leaderboards_entries_require_auth": true,
+	"leaderboards_score": false,
+	"leaderboards_score_requires_auth": true,
+	"payments_catalog": false,
+	"payments_list": false,
+	"feedback_review": false,
+	"shortcut": false,
+	"shortcut_mobile_only": true,
+}
+## Лимиты и таймауты чтения лидербордов. Сумма quantityTop+quantityAround
+## ограничена 20: слишком большой запрос площадка может отклонить целиком
+## (экран тогда показывает «рейтинг недоступен», хотя доска работает).
+const LEADERBOARDS_LIMITS := {
+	"quantity_top_min": 1,
+	"quantity_top_max": 20,
+	"quantity_around_min": 1,
+	"quantity_around_max": 10,
+	"total_max": 20,
+	"entries_timeout_sec": 12.0,
+	"player_entry_timeout_sec": 12.0,
+	"score_timeout_sec": 12.0,
+	"description_timeout_sec": 10.0,
+}
+
+static func normalize_platform_id(platform: String) -> String:
+	var p := platform.to_lower()
+	return str(PLATFORM_ALIASES.get(p, p))
+
+static func get_capabilities(platform: String) -> Dictionary:
+	var p := normalize_platform_id(platform)
+	if CAPABILITIES.has(p):
+		return (CAPABILITIES[p] as Dictionary).duplicate()
+	return UNKNOWN_CAPABILITIES.duplicate()
+
+static func supports(platform: String, capability: String) -> bool:
+	return bool(get_capabilities(platform).get(capability, false))
+
+static func leaderboard_limit(key: String, default_value: float = 0.0) -> float:
+	return float(LEADERBOARDS_LIMITS.get(key, default_value))
+
 static func get_all_ids() -> PackedStringArray:
 	if not ProjectSettings.has_setting(LIST_KEY):
 		return PackedStringArray()

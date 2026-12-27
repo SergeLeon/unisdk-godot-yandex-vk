@@ -19,12 +19,7 @@ func _init(core: Node) -> void:
 func is_review_supported() -> bool:
 	if not _core.is_initialized:
 		return true
-	var platform: String = _core.get_platform()
-	if platform == "mock":
-		return true
-	if platform == "vk":
-		return false
-	return true
+	return UniPlatformRegistry.supports(_core.get_platform(), "feedback_review")
 
 
 func can_request_review() -> bool:

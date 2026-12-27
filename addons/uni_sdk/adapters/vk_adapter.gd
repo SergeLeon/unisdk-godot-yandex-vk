@@ -371,17 +371,24 @@ func open_auth_dialog() -> Dictionary: return await init_player()
 
 # --- Leaderboards ---
 func get_leaderboard_description(name: String) -> Dictionary:
+	last_error = ""
 	return { "name": name, "title": name.capitalize(), "type": "numeric" }
 
 func set_leaderboard_score(name: String, score: int, extra_data: String = "") -> bool:
+	last_error = ""
 	var key: String = "lb_%s" % name
 	var data: Dictionary = await get_player_data([key])
 	var current: int = int(data.get(key, 0))
 	if score > current:
-		return await set_player_data({ key: str(score) }, true)
+		var ok: bool = await set_player_data({ key: str(score) }, true)
+		if not ok:
+			last_error = "VK storage set failed"
+			UniLogger.warn(TAG, "set_leaderboard_score failed: %s" % last_error)
+		return ok
 	return true
 
 func get_leaderboard_player_entry(name: String) -> Dictionary:
+	last_error = ""
 	var key: String = "lb_%s" % name
 	var data: Dictionary = await get_player_data([key])
 	return {
@@ -395,6 +402,7 @@ func get_leaderboard_player_entry(name: String) -> Dictionary:
 	}
 
 func get_leaderboard_entries(name: String, _options: Dictionary = {}) -> Dictionary:
+	last_error = ""
 	var entry: Dictionary = await get_leaderboard_player_entry(name)
 	return {
 		"leaderboard": { "name": name, "title": name.capitalize() },

@@ -379,49 +379,76 @@ func open_auth_dialog() -> Dictionary:
 	return _cached_player
 
 # --- Leaderboards ---
+## Ошибки лидербордов не теряем: пишем в лог и в last_error, чтобы модуль/игра
+## могли отличить 404/лимит/неверные опции от «пустой доски».
+func _leaderboard_error(method: String, res: Dictionary, fallback: String) -> Dictionary:
+	last_error = str(res.get("error", fallback))
+	UniLogger.warn(TAG, "%s failed: %s" % [method, last_error])
+	return {}
+
 func get_leaderboard_description(name: String) -> Dictionary:
+	last_error = ""
+	var timeout := UniPlatformRegistry.leaderboard_limit("description_timeout_sec", 10.0)
 	var res: Dictionary
 	if is_web():
-		res = await call_js_async("getLeaderboardDescription", [name])
+		res = await call_js_async("getLeaderboardDescription", [name], timeout)
 	else:
 		res = _core.mock_bridge.get_leaderboard_description(name)
-	return res.get("data", {}) if res.get("success", false) else {}
+	if res.get("success", false):
+		return res.get("data", {})
+	return _leaderboard_error("getLeaderboardDescription", res, "Description failed")
 
 func set_leaderboard_score(name: String, score: int, extra_data: String = "") -> bool:
+	last_error = ""
 	var now: int = Time.get_ticks_msec()
 	if now - _last_leaderboard_write_ms < LEADERBOARD_MIN_INTERVAL_MS:
+		last_error = "Throttled (1 req/sec)"
 		UniLogger.warn(TAG, "set_leaderboard_score throttled (1 req/sec)")
 		return false
 	_last_leaderboard_write_ms = now
 
 	if is_web():
 		if not bool(await is_available_method("leaderboards.setScore")):
+			last_error = "leaderboards.setScore unavailable"
 			UniLogger.warn(TAG, "leaderboards.setScore unavailable")
 			return false
-		var res: Dictionary = await call_js_async("setLeaderboardScore", [name, score, extra_data])
-		return res.get("success", false)
-	return _core.mock_bridge.set_leaderboard_score(name, score, extra_data).get("success", false)
+		var timeout := UniPlatformRegistry.leaderboard_limit("score_timeout_sec", 12.0)
+		var res: Dictionary = await call_js_async("setLeaderboardScore", [name, score, extra_data], timeout)
+		if res.get("success", false):
+			return true
+		_leaderboard_error("setLeaderboardScore", res, "Score failed")
+		return false
+	var mock_res: Dictionary = _core.mock_bridge.set_leaderboard_score(name, score, extra_data)
+	if mock_res.get("success", false):
+		return true
+	_leaderboard_error("setLeaderboardScore", mock_res, "Score failed")
+	return false
 
 func get_leaderboard_player_entry(name: String) -> Dictionary:
+	last_error = ""
+	var timeout := UniPlatformRegistry.leaderboard_limit("player_entry_timeout_sec", 12.0)
 	var res: Dictionary
 	if is_web():
-		res = await call_js_async("getLeaderboardPlayerEntry", [name])
+		res = await call_js_async("getLeaderboardPlayerEntry", [name], timeout)
 	else:
 		res = _core.mock_bridge.get_leaderboard_player_entry(name)
-	return res.get("data", {}) if res.get("success", false) else {}
+	if res.get("success", false):
+		return res.get("data", {})
+	return _leaderboard_error("getLeaderboardPlayerEntry", res, "Player entry failed")
 
 func get_leaderboard_entries(name: String, options: Dictionary = {}) -> Dictionary:
+	last_error = ""
+	# Опции нормализует модуль UniLeaderboards (одно место валидации).
 	var opts := options.duplicate()
-	if opts.has("quantityTop"):
-		opts["quantityTop"] = clampi(int(opts["quantityTop"]), 1, 20)
-	if opts.has("quantityAround"):
-		opts["quantityAround"] = clampi(int(opts["quantityAround"]), 1, 10)
+	var timeout := UniPlatformRegistry.leaderboard_limit("entries_timeout_sec", 12.0)
 	var res: Dictionary
 	if is_web():
-		res = await call_js_async("getLeaderboardEntries", [name, JSON.stringify(opts)])
+		res = await call_js_async("getLeaderboardEntries", [name, JSON.stringify(opts)], timeout)
 	else:
 		res = _core.mock_bridge.get_leaderboard_entries(name, opts)
-	return res.get("data", {}) if res.get("success", false) else {}
+	if res.get("success", false):
+		return res.get("data", {})
+	return _leaderboard_error("getLeaderboardEntries", res, "Entries failed")
 
 # --- Payments ---
 func init_payments(options: Dictionary = {}) -> bool:

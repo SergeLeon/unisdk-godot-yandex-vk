@@ -18,6 +18,13 @@ var _core: Node = null
 ## которое нельзя накрутить.
 var server_time_offset_ms: int = 0
 
+## Последняя ошибка площадки (для разбора проблем и для module.last_error).
+## Пустая строка — ошибки не было.
+var last_error: String = ""
+
+func get_last_error() -> String:
+	return last_error
+
 func set_server_time_offset(offset_ms: int) -> void:
 	server_time_offset_ms = offset_ms
 

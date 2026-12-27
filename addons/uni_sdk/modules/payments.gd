@@ -36,10 +36,7 @@ func is_purchase_supported() -> bool:
 ## Yandex: да.
 ## VK / OK: API каталога отсутствует.
 func is_catalog_supported() -> bool:
-	var platform: String = _core.get_platform()
-	if platform == "vk":
-		return false
-	return true
+	return UniPlatformRegistry.supports(_core.get_platform(), "payments_catalog")
 
 
 func can_purchase() -> bool:
@@ -122,7 +119,7 @@ func get_catalog() -> Array:
 ## приходит ТОЛЬКО на сервер игры (get_item + уведомление о статусе заказа).
 ## Не полагайся на get_purchases() для VK/OK: выдавай товар по серверу.
 func is_purchases_list_supported() -> bool:
-	return _core.get_platform() != "vk"
+	return UniPlatformRegistry.supports(_core.get_platform(), "payments_list")
 
 func can_get_purchases() -> bool:
 	return is_purchases_list_supported()
